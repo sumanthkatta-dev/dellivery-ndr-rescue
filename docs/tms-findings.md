@@ -76,7 +76,7 @@ The shipment was unchanged after each 422.
 **Write replies:** `awb`, `status`, `next_attempt`, `address`, `payment_mode`, `payment_link`, `opted_out`. No timeline.
 
 - **Privacy:** the `ADDRESS_UPDATED` timeline `detail` contains the street address and pincode. Do not send timeline text to an AI or a log without masking.
-- **Unknown:** what a normal (not opted-out) RTO write returns, and the webhook payload.
+- **Unknown:** the webhook payload.
 
 ## 8. Old key again, then a new key
 
@@ -100,3 +100,13 @@ The shipment was unchanged after each 422.
 
 - 128 request attempts. Four returned HTTP 500, all on reads, and each succeeded on retry. No 429s or timeouts.
 - **Unknown:** how a write behaves after a 500 or a lost response. No write failed, so this was not observed.
+
+## 9. A normal RTO write
+
+Run on 22 Dec 2026 at 23:26 IST, once, on a fresh `CUSTOMER_REFUSED` NDR that had not opted out.
+
+- **Sent:** `rto` with a reason.
+- **Got:** 200 with `status: RTO_CONFIRMED`, `next_attempt: null`, `payment_mode: COD`, `opted_out: false`.
+- **Read afterwards:** the same. The timeline gained `RTO_CONFIRMED` (its detail is the reason sent) and the NDR became `closed`.
+- **Design:** an RTO is saved if the shipment's `status` is `RTO_CONFIRMED`.
+- **Unknown:** whether a re-attempt is still accepted after an RTO.

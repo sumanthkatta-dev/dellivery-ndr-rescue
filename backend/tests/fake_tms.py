@@ -1,0 +1,110 @@
+"""A pretend TMS that can misbehave on purpose.
+
+Queue faults in `post_faults` or `get_faults`; each request takes the next one.
+  "500"        fail, nothing saved          "500-saved"   save, then fail
+  "lost-saved" save, then drop the reply    "hang"        never answer, nothing saved
+  "429"        ask us to wait               "no-connect"  the request never arrives
+  "409" "422"  refuse
+  "other-date"  save, but the reply shows a different date
+  "garbled"     save, but the reply cannot be read
+"""
+
+import asyncio
+import copy
+import json
+
+import httpx
+
+AWB = "AWB1"
+
+
+class FakeTMS:
+    def __init__(self):
+        self.shipment = {
+            "awb": AWB, "status": "NDR", "payment_mode": "COD", "cod_amount": 399,
+            "address": {"line1": "old lane", "city": "Mumbai", "pincode": "400013"},
+            "next_attempt": None, "opted_out": False, "timeline": [],
+        }
+        self.saved = {}        # idempotency key -> first reply
+        self.bookings = []     # every change actually saved
+        self.post_faults = []
+        self.get_faults = []
+        self.requests = []     # (method, path, key, body, time)
+        self.retry_after = "0.2"
+
+    def client(self):
+        return httpx.AsyncClient(transport=httpx.MockTransport(self.handle))
+
+    def posts(self):
+        return [r for r in self.requests if r[0] == "POST"]
+
+    async def handle(self, request):
+        method, path = request.method, request.url.path
+        key = request.headers.get("Idempotency-Key")
+        body = json.loads(request.content) if request.content else None
+        self.requests.append((method, path, key, body, asyncio.get_running_loop().time()))
+
+        faults = self.post_faults if method == "POST" else self.get_faults
+        fault = faults.pop(0) if faults else None
+        if fault == "no-connect":
+            raise httpx.ConnectError("refused", request=request)
+        if fault == "hang":
+            await asyncio.sleep(60)
+        if fault == "500":
+            return httpx.Response(500)
+        if fault == "429":
+            return httpx.Response(429, headers={"Retry-After": self.retry_after})
+        if fault in ("409", "422"):
+            return httpx.Response(int(fault), json={"error": {"code": "NO", "message": "refused"}})
+
+        if method == "GET":
+            return self._get(request)
+
+        headers = {}
+        if key in self.saved:
+            headers["Idempotent-Replay"] = "true"
+        else:
+            self._apply(path.rsplit("/", 1)[-1], body)
+            self.saved[key] = copy.deepcopy(self.shipment)
+        if fault == "lost-saved":
+            raise httpx.ReadTimeout("reply lost", request=request)
+        if fault == "500-saved":
+            return httpx.Response(500)
+        if fault == "other-date":
+            wrong = {**self.saved[key], "next_attempt": {"date": "2000-01-01", "slot": "morning"}}
+            return httpx.Response(200, json=wrong)
+        if fault == "garbled":
+            return httpx.Response(200, text="<html>oops</html>")
+        return httpx.Response(200, json=self.saved[key], headers=headers)
+
+    def _get(self, request):
+        path = request.url.path
+        if path == "/v1/ndr":  # like the sandbox, listed items have no "status"
+            item = {"ndr_id": "N1", "awb": AWB, "reason_code": "ADDRESS_ISSUE",
+                    "customer": {"name": "T", "phone": "x", "preferred_language": None}}
+            wanted = request.url.params.get("awb")
+            if wanted:
+                item["status"] = "open"
+            data = [item] if wanted in (None, AWB) else []
+            return httpx.Response(200, json={"data": data, "page": 1, "per_page": 50,
+                                             "total": len(data), "next_page": None})
+        if path.startswith("/v1/pincodes/"):
+            code = path.rsplit("/", 1)[-1]
+            return httpx.Response(200, json={"pincode": code, "valid": True,
+                                             "serviceable": code != "999999"})
+        return httpx.Response(200, json=copy.deepcopy(self.shipment))
+
+    def _apply(self, action, body):
+        self.bookings.append((action, body))
+        if action == "reattempt":
+            self.shipment["next_attempt"] = {"date": body["date"], "slot": body["slot"]}
+            self.shipment["status"] = "REATTEMPT_SCHEDULED"
+        elif action == "address":
+            self.shipment["address"] = dict(body)
+        elif action == "payment-mode":
+            self.shipment["payment_mode"] = "PREPAID_PENDING"
+            self.shipment["payment_link"] = "https://pay.example/AWB1"
+        elif action == "rto":
+            self.shipment["status"] = "RTO_CONFIRMED"
+        elif action == "opt-out":
+            self.shipment["opted_out"] = True

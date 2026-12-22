@@ -312,9 +312,17 @@ def old_key_again(tms):
         read(tms, awb, f"after-{label}")
 
 
+def rto(tms):
+    """What does a normal (not opted-out) return-to-origin write reply, and leave behind?"""
+    awb = new_ndr(tms, "CUSTOMER_REFUSED")
+    read(tms, awb, "rto-before")
+    write(tms, awb, "rto", {"reason": "probe"}, "rto-write")
+    read(tms, awb, "rto-after")
+
+
 STAGES = {"explore": explore, "replace": replace, "same-key": same_key, "side-effects": side_effects,
           "limits": limits, "opt-out": opt_out, "shapes": shapes,
-          "old-key": old_key_again}
+          "old-key": old_key_again, "rto": rto}
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

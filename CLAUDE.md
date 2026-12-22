@@ -20,15 +20,16 @@ Agent that helps customers fix failed cash-on-delivery shipments (hackathon proj
 - Frontend: Next.js, TypeScript (hosted on Vercel)
 - AI: Gemini Flash behind a small adapter (to be confirmed)
 - Tests: pytest with a fake TMS
-- Backend host: not chosen yet
+- Backend host: Railway, one server process
 
 ## Folder layout
 
-Folders marked "planned" do not exist yet.
+Folders marked "planned" do not exist yet. Tests (venv in `backend/`): `pip install -r requirements-dev.txt`, `python -m pytest`.
 
 ```text
-backend/app/{tms,agent,privacy,api,worker}/   planned
-backend/tests/                                planned
+backend/app/tms/                              TMS client and rate limiter
+backend/app/{agent,privacy,api,worker}/       planned
+backend/tests/                                tests with a fake TMS
 frontend/                                     planned
 evals/                                        planned
 scripts/                                      one-off tools (TMS probe)
