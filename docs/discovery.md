@@ -37,7 +37,7 @@ The main problem is speed and reach: many failures can be fixed if someone reach
 | Cost per rescued shipment | Not given | Under ₹10 |
 | Duplicate re-attempts | Has happened with a past vendor | Zero |
 
-A shipment counts as **rescued** when the customer confirms a fix and the TMS accepts it. A confirmed return counts as resolved, not rescued. Real success is a completed delivery, which the pilot must check against courier results.
+A shipment counts as **rescued** when the customer confirms a fix and the TMS shows a new delivery booked. A confirmed return counts as resolved, not rescued. Real success is a completed delivery, which the pilot must check against courier results.
 
 ## In scope
 
