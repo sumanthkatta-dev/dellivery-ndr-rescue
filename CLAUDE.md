@@ -24,11 +24,15 @@ Agent that helps customers fix failed cash-on-delivery shipments (hackathon proj
 
 ## Folder layout
 
-Folders marked "planned" do not exist yet. Tests (venv in `backend/`): `pip install -r requirements-dev.txt`, `python -m pytest`.
+Folders marked "planned" do not exist yet. Tests need Postgres: `docker compose up -d` at the root, then in `backend/` (venv): `pip install -r requirements-dev.txt`, `python -m pytest`.
 
 ```text
-backend/app/tms/                              TMS client and rate limiter
-backend/app/{agent,privacy,api,worker}/       planned
+backend/app/tms/                              TMS client, rate limiter, saved writes
+backend/app/agent/                            dates, message reader, replies, chat flow
+backend/app/api/                              eval endpoints
+backend/app/worker/                           finishes unfinished writes
+backend/app/db/                               connection pool and SQL migrations
+backend/app/privacy/                          planned
 backend/tests/                                tests with a fake TMS
 frontend/                                     planned
 evals/                                        planned

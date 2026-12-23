@@ -1,11 +1,81 @@
-"""The web server. For now it only answers a health check."""
+"""The web server: builds the app, the database pool and the background worker."""
 
-from fastapi import FastAPI
+import asyncio
+import contextlib
+import os
+from datetime import datetime
+from typing import Callable
 
-app = FastAPI(title="Dellivery NDR rescue")
+import httpx
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from app import db
+from app.agent.chats import Chats
+from app.agent.dates import now_ist
+from app.agent.reader import EnglishRules
+from app.api import eval as eval_api
+from app.keys import KeyBox
+from app.tms.client import TMSClient
+from app.tms.limiter import SHARED_LIMITER, RateLimiter
+from app.worker import loop
 
 
-@app.get("/health")
 def health() -> dict[str, str]:
     """Says the server is up. Does not call the TMS, so it costs none of the rate limit."""
     return {"status": "ok"}
+
+
+def create_app(*, database_url: str | None = None, secret: str | None = None,
+               eval_hooks: bool | None = None, http: httpx.AsyncClient | None = None,
+               limiter: RateLimiter = SHARED_LIMITER, now: Callable[[], datetime] = now_ist,
+               worker_seconds: float = 5.0, retry_base: float = 5.0,
+               tms_options: dict | None = None) -> FastAPI:
+    """Settings come from the environment. The arguments let tests replace them."""
+    database_url = database_url or os.getenv("DATABASE_URL")
+    secret = secret or os.getenv("EVAL_ENCRYPTION_KEY")
+    if eval_hooks is None:
+        eval_hooks = os.getenv("ENABLE_EVAL_HOOKS", "").strip().lower() == "true"
+    if eval_hooks and not (database_url and secret):
+        raise RuntimeError("eval hooks need DATABASE_URL and EVAL_ENCRYPTION_KEY")
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if not (database_url and secret):
+            yield
+            return
+        keys = KeyBox(secret)
+        pool = await db.connect(database_url)
+        # One connection pool to the TMS for everyone; no read timeout here, the client has one.
+        shared = http or httpx.AsyncClient(timeout=httpx.Timeout(None, connect=3.0, pool=3.0))
+
+        def make_client(api_key: str) -> TMSClient:
+            return TMSClient(api_key, http=shared, limiter=limiter, **(tms_options or {}))
+
+        app.state.chats = Chats(pool, keys, EnglishRules(), make_client, now, retry_base)
+        worker = asyncio.create_task(loop.run(app.state.chats, worker_seconds))
+        try:
+            yield
+        finally:
+            worker.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await worker
+            if http is None:
+                await shared.aclose()
+            await pool.close()
+
+    app = FastAPI(title="Dellivery NDR rescue", lifespan=lifespan)
+    app.get("/health")(health)
+    if eval_hooks:
+        app.include_router(eval_api.router)
+
+    @app.exception_handler(RequestValidationError)
+    async def bad_request(request: Request, error: RequestValidationError) -> JSONResponse:
+        # The default reply repeats what was sent, which could include the TMS key.
+        return JSONResponse({"detail": "invalid request"}, status_code=422)
+
+    return app
+
+
+app = create_app()

@@ -1,0 +1,15 @@
+# A throwaway Postgres for local runs and tests. Data is gone when it stops.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: ndr_test
+    ports:
+      - "127.0.0.1:5433:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "ndr_test"]
+      interval: 1s
+      retries: 30

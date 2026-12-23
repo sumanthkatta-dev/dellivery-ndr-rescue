@@ -2,3 +2,5 @@ fastapi==0.125.0
 httpx==0.28.1
 pydantic==2.12.5
 uvicorn==0.38.0
+asyncpg==0.32.0
+cryptography==51.0.1

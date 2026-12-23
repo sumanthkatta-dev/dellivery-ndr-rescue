@@ -183,7 +183,7 @@ class TMSClient:
 
     async def _write(self, awb: str, action: str, body: dict, *, idempotency_key: str,
                      matches: Callable[[Shipment], bool], background: bool,
-                     timeout: float | None) -> WriteResult:
+                     timeout: float | None, maybe_sent_before: bool = False) -> WriteResult:
         if not idempotency_key:
             raise ValueError("an Idempotency-Key is required for every write")
         deadline = self._deadline(timeout)
@@ -199,7 +199,11 @@ class TMSClient:
         replayed = response.headers.get("Idempotent-Replay", "").lower() == "true"
         rejection = _error_for(response) if response.status_code >= 400 else None
 
-        if rejection and not exchange.doubtful:
+        # maybe_sent_before: an earlier call (before a restart, say) may have been saved, so a
+        # 409 or 422 now does not prove failure.
+        doubtful = exchange.doubtful or (
+            maybe_sent_before and rejection is not None and rejection.status in (409, 422))
+        if rejection and not doubtful:
             raise rejection  # nothing earlier could have been saved
 
         # A first-time 2xx is enough on its own, but only if it shows what we asked for.
@@ -256,10 +260,12 @@ class TMSClient:
 
     async def reattempt(self, awb: str, *, date: str, slot: str, note: str = "",
                         idempotency_key: str, background: bool = False,
-                        timeout: float | None = None) -> WriteResult:
+                        timeout: float | None = None,
+                        maybe_sent_before: bool = False) -> WriteResult:
         return await self._write(
             awb, "reattempt", {"date": date, "slot": slot, "note": note},
             idempotency_key=idempotency_key, background=background, timeout=timeout,
+            maybe_sent_before=maybe_sent_before,
             matches=lambda s: s.next_attempt is not None
             and (s.next_attempt.date, s.next_attempt.slot) == (date, slot))
 

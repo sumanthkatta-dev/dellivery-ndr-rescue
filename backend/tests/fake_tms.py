@@ -2,7 +2,7 @@
 
 Queue faults in `post_faults` or `get_faults`; each request takes the next one.
   "500"        fail, nothing saved          "500-saved"   save, then fail
-  "lost-saved" save, then drop the reply    "hang"        never answer, nothing saved
+  "lost-saved" save, then drop the reply    "hang"        never answer, nothing saved   "saved-hang"  save, then never answer
   "429"        ask us to wait               "no-connect"  the request never arrives
   "409" "422"  refuse
   "other-date"  save, but the reply shows a different date
@@ -66,6 +66,8 @@ class FakeTMS:
         else:
             self._apply(path.rsplit("/", 1)[-1], body)
             self.saved[key] = copy.deepcopy(self.shipment)
+        if fault == "saved-hang":
+            await asyncio.sleep(60)
         if fault == "lost-saved":
             raise httpx.ReadTimeout("reply lost", request=request)
         if fault == "500-saved":
