@@ -271,36 +271,38 @@ class TMSClient:
 
     async def update_address(self, awb: str, *, line1: str, landmark: str, city: str,
                              pincode: str, idempotency_key: str, background: bool = False,
-                             timeout: float | None = None) -> WriteResult:
+                             timeout: float | None = None,
+                             maybe_sent_before: bool = False) -> WriteResult:
         body = {"line1": line1, "landmark": landmark, "city": city, "pincode": pincode}
         return await self._write(
             awb, "address", body,
-            idempotency_key=idempotency_key, background=background, timeout=timeout,
+            idempotency_key=idempotency_key, background=background, timeout=timeout, maybe_sent_before=maybe_sent_before,
             matches=lambda s: s.address is not None
             and all(getattr(s.address, field) == value for field, value in body.items()))
 
     async def switch_to_prepaid(self, awb: str, *, idempotency_key: str,
-                                background: bool = False,
-                                timeout: float | None = None) -> WriteResult:
+                                background: bool = False, timeout: float | None = None,
+                                maybe_sent_before: bool = False) -> WriteResult:
         # PREPAID_PENDING was seen in the sandbox; PREPAID (after payment) is an assumption.
         return await self._write(
             awb, "payment-mode", {"mode": "prepaid"},
-            idempotency_key=idempotency_key, background=background, timeout=timeout,
+            idempotency_key=idempotency_key, background=background, timeout=timeout, maybe_sent_before=maybe_sent_before,
             matches=lambda s: s.payment_mode in ("PREPAID_PENDING", "PREPAID"))
 
     async def return_to_origin(self, awb: str, *, reason: str, idempotency_key: str,
-                               background: bool = False,
-                               timeout: float | None = None) -> WriteResult:
+                               background: bool = False, timeout: float | None = None,
+                               maybe_sent_before: bool = False) -> WriteResult:
         return await self._write(
             awb, "rto", {"reason": reason},
-            idempotency_key=idempotency_key, background=background, timeout=timeout,
+            idempotency_key=idempotency_key, background=background, timeout=timeout, maybe_sent_before=maybe_sent_before,
             matches=lambda s: s.status == "RTO_CONFIRMED")
 
     async def opt_out(self, awb: str, *, idempotency_key: str, background: bool = False,
-                      timeout: float | None = None) -> WriteResult:
+                      timeout: float | None = None,
+                      maybe_sent_before: bool = False) -> WriteResult:
         return await self._write(
             awb, "opt-out", {},
-            idempotency_key=idempotency_key, background=background, timeout=timeout,
+            idempotency_key=idempotency_key, background=background, timeout=timeout, maybe_sent_before=maybe_sent_before,
             matches=lambda s: s.opted_out)
 
     # ---------- never retried ----------

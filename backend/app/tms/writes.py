@@ -2,8 +2,13 @@
 
 A row that is 'pending', 'unknown' or 'not_sent' is unfinished. It is only ever resent
 with the same Idempotency-Key, and the caller must hold the chat's lock.
+
+One confirmed decision can hold two writes (a new address and a day). No booking is sent
+while an address or prepaid fix in the chat is unfinished, whichever decision it came from.
+A refused fix drops the bookings that were counting on it.
 """
 
+import asyncio
 import hashlib
 import json
 from datetime import date, datetime
@@ -12,10 +17,20 @@ from app.agent.dates import open_slots
 from app.db import add_event
 
 from .client import TMSClient
-from .errors import RejectedError, TmsError
+from .errors import OptedOutError, RejectedError, TmsError
 from .models import Outcome
 
 UNFINISHED = ("pending", "unknown", "not_sent")
+FIXES = ("address_update", "prepaid")  # a booking waits for these
+
+# Which unfinished writes a new one makes out of date. Nothing retires an opt-out.
+REPLACES = {
+    "reattempt": ("reattempt", "rto"),
+    "address_update": ("address_update", "rto"),
+    "prepaid": ("prepaid", "rto"),
+    "rto": ("reattempt", "address_update", "prepaid", "rto"),
+    "opt_out": ("reattempt", "address_update", "prepaid", "rto"),
+}
 
 
 def idempotency_key(conversation_id, awb: str, action: str, payload: dict, decision: int) -> str:
@@ -23,40 +38,82 @@ def idempotency_key(conversation_id, awb: str, action: str, payload: dict, decis
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-async def save_reattempt(pool, conversation_id, day: date, slot: str) -> int:
-    """Records a new confirmed choice and retires older unfinished ones, in one transaction.
+async def save(pool, conversation_id, changes: list[tuple[str, dict]]) -> list[int]:
+    """Records one confirmed decision and retires what it replaces, in one transaction.
 
-    Returns the new write's id. Nothing has been sent when this returns.
+    changes is [(action, payload), ...] in the order to send them. Returns the new writes'
+    ids in that order. Nothing has been sent when this returns.
     """
+    actions = [action for action, _ in changes]
+    state = "opted_out" if "opt_out" in actions else "writing"
     async with pool.acquire() as db, db.transaction():
         chat = await db.fetchrow(
-            "UPDATE conversations SET decision_number = decision_number + 1, state = 'writing' "
-            "WHERE id = $1 RETURNING awb, decision_number", conversation_id)
-        payload = {"date": day.isoformat(), "slot": slot, "note": ""}
-        key = idempotency_key(conversation_id, chat["awb"], "reattempt", payload,
-                              chat["decision_number"])
-        await retire(db, conversation_id, UNFINISHED)
-        write_id = await db.fetchval(
-            "INSERT INTO tms_writes (conversation_id, decision_number, action, payload, "
-            "idempotency_key, status) VALUES ($1, $2, 'reattempt', $3, $4, 'pending') "
-            "RETURNING id", conversation_id, chat["decision_number"], json.dumps(payload), key)
-        await add_event(db, conversation_id, "choice_confirmed", f"{payload['date']} {slot}")
-    return write_id
+            "UPDATE conversations SET decision_number = decision_number + 1, state = $2, "
+            "opted_out_at = CASE WHEN $2 = 'opted_out' THEN COALESCE(opted_out_at, now()) "
+            "ELSE opted_out_at END WHERE id = $1 RETURNING awb, decision_number",
+            conversation_id, state)
+        replaced = {old for action in actions for old in REPLACES[action]}
+        await retire(db, conversation_id, UNFINISHED, replaced)
+        ids = []
+        for action, payload in changes:
+            key = idempotency_key(conversation_id, chat["awb"], action, payload,
+                                  chat["decision_number"])
+            ids.append(await db.fetchval(
+                "INSERT INTO tms_writes (conversation_id, decision_number, action, payload, "
+                "idempotency_key, status) VALUES ($1, $2, $3, $4, $5, 'pending') RETURNING id",
+                conversation_id, chat["decision_number"], action, json.dumps(payload), key))
+            # Never the address in the timeline: only a day and slot, or the action's name.
+            detail = (f"{payload['date']} {payload['slot']}" if action == "reattempt"
+                      else action)
+            await add_event(db, conversation_id, "choice_confirmed", detail)
+    return ids
 
 
-async def retire(db, conversation_id, statuses) -> None:
-    """Older choices in these states will never be sent again."""
+async def retire(db, conversation_id, statuses, actions=None) -> None:
+    """Older choices in these states will never be sent again. Opt-outs are never retired.
+
+    "not_sent" includes a write that was saved but never tried.
+    """
     rows = await db.fetch(
         "UPDATE tms_writes SET status = 'superseded', updated_at = now() "
-        "WHERE conversation_id = $1 AND status = ANY($2::text[]) RETURNING decision_number",
-        conversation_id, list(statuses))
+        "WHERE conversation_id = $1 AND action <> 'opt_out' "
+        "AND ($3::text[] IS NULL OR action = ANY($3::text[])) "
+        "AND (status = ANY($2::text[]) OR ('not_sent' = ANY($2::text[]) "
+        "AND status = 'pending' AND tries = 0)) "
+        "RETURNING decision_number, action",
+        conversation_id, list(statuses), None if actions is None else list(actions))
     for row in rows:
         await add_event(db, conversation_id, "write_superseded",
                         f"decision {row['decision_number']}")
+    fixes = {row["decision_number"] for row in rows if row["action"] in FIXES}
+    for decision in fixes:
+        await _drop_booking(db, conversation_id, decision)
+
+
+async def _drop_booking(db, conversation_id, decision: int) -> None:
+    """The fix this booking was waiting for will not happen, so neither will the booking."""
+    dropped = await db.fetchval(
+        "UPDATE tms_writes SET status = 'superseded', updated_at = now() "
+        "WHERE conversation_id = $1 AND decision_number = $2 AND action = 'reattempt' "
+        "AND status = ANY($3::text[]) RETURNING id", conversation_id, decision, list(UNFINISHED))
+    if dropped:
+        await add_event(db, conversation_id, "write_superseded", f"decision {decision}")
+
+
+async def _call(client: TMSClient, awb: str, action: str, payload: dict, **options):
+    if action == "reattempt":
+        return await client.reattempt(awb, **payload, **options)
+    if action == "address_update":
+        return await client.update_address(awb, **payload, **options)
+    if action == "prepaid":
+        return await client.switch_to_prepaid(awb, **options)
+    if action == "rto":
+        return await client.return_to_origin(awb, **payload, **options)
+    return await client.opt_out(awb, **options)
 
 
 async def send(pool, client: TMSClient, write_id: int, *, now: datetime,
-               retry_base: float, resumed: bool = False) -> str:
+               retry_base: float, resumed: bool = False, timeout: float | None = None) -> str:
     """Sends (or resends) one unfinished write and records what happened. Returns the status.
 
     resumed: the worker is finishing it, so a 409 or 422 is not believed without a read.
@@ -64,9 +121,17 @@ async def send(pool, client: TMSClient, write_id: int, *, now: datetime,
     write = await pool.fetchrow(
         "SELECT w.*, c.awb FROM tms_writes w JOIN conversations c ON c.id = w.conversation_id "
         "WHERE w.id = $1", write_id)
-    before = write["status"]
+    before, action = write["status"], write["action"]
     if before not in UNFINISHED:
         return before
+
+    if action == "reattempt" and await pool.fetchval(
+            "SELECT 1 FROM tms_writes WHERE conversation_id = $1 AND action = ANY($3::text[]) "
+            "AND (status = ANY($4::text[]) OR (decision_number = $2 AND status <> 'confirmed'))",
+            write["conversation_id"], write["decision_number"], list(FIXES), list(UNFINISHED)):
+        await pool.execute("UPDATE tms_writes SET next_try_at = now() + make_interval(secs => $2) "
+                           "WHERE id = $1", write_id, retry_base)
+        return before  # not its turn yet
 
     payload = json.loads(write["payload"])
     # A 'pending' row found by a later call may have been sent just before a crash.
@@ -75,19 +140,26 @@ async def send(pool, client: TMSClient, write_id: int, *, now: datetime,
     await pool.execute("UPDATE tms_writes SET status = 'pending', tries = tries + 1, "
                        "updated_at = now() WHERE id = $1", write_id)
 
+    booked_in_tms = False
     try:
-        if payload["slot"] not in open_slots(date.fromisoformat(payload["date"]), now):
+        if action == "reattempt" and payload["slot"] not in open_slots(
+                date.fromisoformat(payload["date"]), now):
             # Too late to send. It only counts if the TMS already has it.
-            shipment = await client.get_shipment(write["awb"])
+            shipment = await client.get_shipment(write["awb"], timeout=timeout)
             booked = shipment.next_attempt
             same = booked and (booked.date, booked.slot) == (payload["date"], payload["slot"])
             status = "confirmed" if same else "rejected"
         else:
-            result = await client.reattempt(
-                write["awb"], date=payload["date"], slot=payload["slot"], note=payload["note"],
-                idempotency_key=write["idempotency_key"], maybe_sent_before=maybe_sent or resumed)
+            result = await _call(client, write["awb"], action, payload,
+                                 idempotency_key=write["idempotency_key"], timeout=timeout,
+                                 maybe_sent_before=maybe_sent or resumed)
             status = {Outcome.CONFIRMED: "confirmed", Outcome.MISMATCH: "mismatch",
                       Outcome.UNKNOWN: "unknown", Outcome.NOT_SENT: "not_sent"}[result.outcome]
+            # A fix does not book anything, but the delivery may have been booked before it.
+            booked_in_tms = bool(action in FIXES and result.shipment
+                                 and result.shipment.next_attempt)
+    except OptedOutError:
+        status = "confirmed" if action == "opt_out" else "rejected"  # already opted out
     except RejectedError:
         status = "rejected"
     except TmsError:  # the check read failed: we still do not know
@@ -103,11 +175,66 @@ async def send(pool, client: TMSClient, write_id: int, *, now: datetime,
         if status not in UNFINISHED:
             await add_event(db, write["conversation_id"], f"write_{status}",
                             f"decision {write['decision_number']}")
-        # Only the latest choice may move the chat on, and only if it is still waiting for it.
-        state = {"confirmed": "resolved", "rejected": "needs_ops", "mismatch": "needs_ops"}
-        if status in state:
-            await db.execute(
-                "UPDATE conversations SET state = $3 WHERE id = $1 AND decision_number = $2 "
-                "AND state = 'writing'",
-                write["conversation_id"], write["decision_number"], state[status])
+            if status != "confirmed" and action in FIXES:
+                await _fix_failed(db, write["conversation_id"], write["decision_number"])
+            else:
+                await _move_chat(db, write["conversation_id"], write_id, booked_in_tms)
     return status
+
+
+async def _fix_failed(db, conversation_id, decision: int) -> None:
+    """Drop the bookings counting on this fix and send the chat to our team.
+
+    A booking from an earlier decision that may already have reached the TMS is kept.
+    """
+    rows = await db.fetch(
+        "UPDATE tms_writes SET status = 'superseded', updated_at = now() "
+        "WHERE conversation_id = $1 AND action = 'reattempt' AND status = ANY($3::text[]) "
+        "AND (decision_number >= $2 OR status = 'not_sent' "
+        "OR (status = 'pending' AND tries = 0)) RETURNING decision_number",
+        conversation_id, decision, list(UNFINISHED))
+    for row in rows:
+        await add_event(db, conversation_id, "write_superseded",
+                        f"decision {row['decision_number']}")
+    # Even if the customer has moved on to another choice. An opt-out is never overwritten.
+    await db.execute("UPDATE conversations SET state = 'needs_ops' "
+                     "WHERE id = $1 AND state <> 'opted_out'", conversation_id)
+
+
+async def _move_chat(db, conversation_id, write_id: int, booked_in_tms: bool) -> None:
+    """After a write finishes, move a chat that is still waiting, once nothing else is unfinished.
+
+    Looks at the latest decision and at this write, which may be an older booking that was
+    waiting for a fix. booked_in_tms: the shipment this fix returned already has a delivery.
+    """
+    if await db.fetchval(
+            "SELECT 1 FROM tms_writes WHERE conversation_id = $1 AND status = ANY($2::text[])",
+            conversation_id, list(UNFINISHED)):
+        return
+    writes = await db.fetch(
+        "SELECT w.action, w.status FROM tms_writes w JOIN conversations c "
+        "ON c.id = w.conversation_id WHERE w.conversation_id = $1 "
+        "AND (w.decision_number = c.decision_number OR w.id = $2)", conversation_id, write_id)
+    if any(w["status"] in ("rejected", "mismatch") for w in writes):
+        state = "needs_ops"
+    elif booked_in_tms or any(w["action"] in ("reattempt", "rto") and w["status"] == "confirmed"
+                              for w in writes):
+        state = "resolved"
+    else:
+        state = "collecting_details"  # a fix is saved, but there is no delivery day yet
+    await db.execute("UPDATE conversations SET state = $2 WHERE id = $1 AND state = 'writing'",
+                     conversation_id, state)
+
+
+async def send_all(pool, client: TMSClient, write_ids: list[int], *, now: datetime,
+                   retry_base: float) -> list[str]:
+    """Sends one decision's writes in order, sharing one time limit. The worker does the rest."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + client.total_timeout
+    statuses = []
+    for write_id in write_ids:
+        if (remaining := deadline - loop.time()) <= 0:
+            break
+        statuses.append(await send(pool, client, write_id, now=now, retry_base=retry_base,
+                                   timeout=remaining))
+    return statuses

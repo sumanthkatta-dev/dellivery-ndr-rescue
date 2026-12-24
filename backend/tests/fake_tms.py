@@ -60,11 +60,15 @@ class FakeTMS:
         if method == "GET":
             return self._get(request)
 
+        action = path.rsplit("/", 1)[-1]
+        if self.shipment["opted_out"] and key not in self.saved and action != "opt-out":
+            return httpx.Response(409, json={"error": {"code": "OPTED_OUT", "message": "no"}})
+
         headers = {}
         if key in self.saved:
             headers["Idempotent-Replay"] = "true"
         else:
-            self._apply(path.rsplit("/", 1)[-1], body)
+            self._apply(action, body)
             self.saved[key] = copy.deepcopy(self.shipment)
         if fault == "saved-hang":
             await asyncio.sleep(60)

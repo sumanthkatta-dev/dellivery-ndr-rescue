@@ -193,7 +193,8 @@ class Chats:
         if latest and latest["status"] in ("pending", "unknown"):
             await self._check_before_retiring(client, chat, latest)
 
-        write_id = await writes.save_reattempt(self.pool, chat_id, day, slot)
+        payload = {"date": day.isoformat(), "slot": slot, "note": ""}
+        [write_id] = await writes.save(self.pool, chat_id, [("reattempt", payload)])
         await writes.send(self.pool, client, write_id, now=now, retry_base=self.retry_base)
         write = await self._latest_write(chat_id)
         if write["status"] == "confirmed":
@@ -230,7 +231,7 @@ class Chats:
     async def finish_due_writes(self) -> None:
         rows = await self.pool.fetch(
             "SELECT id, conversation_id FROM tms_writes WHERE status = ANY($1::text[]) "
-            "AND next_try_at <= now() ORDER BY next_try_at LIMIT 20", list(writes.UNFINISHED))
+            "AND next_try_at <= now() ORDER BY next_try_at, id LIMIT 20", list(writes.UNFINISHED))
         await asyncio.gather(*(self._finish(row["id"], row["conversation_id"]) for row in rows))
 
     async def _finish(self, write_id: int, chat_id) -> None:
