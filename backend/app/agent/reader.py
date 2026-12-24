@@ -4,7 +4,7 @@ Today this is simple English rules. Gemini will be another class with the same `
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Protocol
 
@@ -24,6 +24,7 @@ class Reading:
     abusive: bool = False         # separate from the request: an angry customer still gets help
     discount: bool = False        # asks for a discount or a refund
     off_topic: bool = False
+    soft_yes: bool = False        # "done", "y": agreement only as an answer to "Is that right?"
 
     @property
     def understood(self) -> bool:
@@ -63,6 +64,41 @@ FILLERS = {"please", "pls", "plz", "thanks", "thank", "you", "it", "that", "is",
            "thats", "it's", "fine", "good", "great", "perfect", "and", "then", "so", "book",
            "the", "on", "in", "for"}
 NO_WORDS = {"no", "nope", "nah", "cancel", "wrong", "incorrect"}
+# "no problem" is not a no. With "yup" and the rest, it is a yes only while we are asking.
+SOFT_YES = re.compile(r"\bno (?:problem|issues?)\b|(?<![\w'])(?:yup|y|done)(?![\w'])|👍")
+SKIN_TONE = re.compile("[\U0001F3FB-\U0001F3FF\uFE0F]")
+
+# Clock times. A slot runs: morning to 12, afternoon 12 to 16, evening 16 to 20.
+_SUFFIX = r"(?:\s*(?P<{0}>[ap])\.?m\.?(?![a-z])|\s*(?:baje|o'?clock)\b)"
+_HOUR = r"(?P<{0}>1[0-2]|0?[1-9])(?::[0-5]\d)?"
+TIME = re.compile(
+    r"(?:\b(?P<word>after|before|by|at|around|between)\s+)?(?<![\d:/-])" + _HOUR.format("hour")
+    + "(?:" + _SUFFIX.format("half") + r"|(?<=:\d\d)"
+    # A bare number counts only after "after 6" and the like, at the end of a phrase.
+    + r"|(?(word)(?=\s*(?:$|[.,!?]|please\b|pls\b|is\b|works\b|only\b|(?:and|to|-)\s*\d))|(?!)))"
+    + r"(?:\s*(?:and|to|-)\s*" + _HOUR.format("end") + _SUFFIX.format("end_half") + ")?")
+QUESTION = re.compile(r"^\W*(?:what|who|which|why|how|tell me|can you|do you|did|is|are|will)\b|\?")
+DELIVERY_WORDS = re.compile(
+    r"\b(?:deliver\w*|come|send|orders?|parcel|package|reattempt|book\w*|slots?|times?|arriv\w*|"
+    r"reach|pay\w*|address|return|cancel)\b")
+# "not after 6pm", "don't come at 10am": a time they refuse.
+NEGATED_TIME = re.compile(r"\b(?:not|no|don'?t come|don'?t deliver|do not come|do not deliver)\s+"
+                          + TIME.pattern)
+
+
+def clock_slot(match) -> str | None:
+    """The slot a time falls in, or None if we do not deliver then."""
+    hour = int(match["hour"])
+    half = match["half"] or match["end_half"]  # "between 2 and 4pm"
+    if half:
+        hour = hour % 12 + (12 if half == "p" else 0)
+    elif hour < 8:  # "after 6" means the evening, "10 baje" the morning
+        hour += 12
+    if match["word"] == "before":
+        hour -= 1
+    if not 7 <= hour < 20:
+        return None
+    return "morning" if hour < 12 else "afternoon" if hour < 16 else "evening"
 
 
 ABUSE = re.compile(
@@ -77,7 +113,9 @@ PREPAID = re.compile(
 RTO = re.compile(
     NEGATION + r"\b(?:return (?:it|this|the order|the parcel|my order)|send (?:it|this) back|"
     r"cancel (?:it|this|the order|my order|the delivery)|not interested|never ordered|"
-    r"no longer (?:want|need)|return(?=\s*(?:please|pls)?\s*[.!]*$))\b"
+    r"no longer (?:want|need)|return(?=\s*(?:please|pls)?\s*[.!]*$)|"
+    r"(?:didn'?t|did not) order(?: (?:it|this|that|anything))?|"
+    r"take (?:it|this|the order|the parcel) back)\b"
     r"|\b(?:don'?t|dont|do not) (?:want|need) (?:it|this|that|the order|the parcel)\b"
     r"(?!\s+(?:today|tomorrow|tmrw|now|in the|on ))")
 ADDRESS = re.compile(
@@ -87,18 +125,23 @@ ADDRESS_OK = re.compile(r"\baddress\b(?:\s+is)?\s+(?:correct|right|fine|the same
 WANTS = re.compile(NEGATION + r"\b(?:(?:i )?(?:still )?want (?:it|this|the order)|keep it)\b")
 DISCOUNT = re.compile(r"\b(?:discount|refund|cash ?back|money back|coupon|waive|offer|compensation)\b")
 OFF_TOPIC = re.compile(r"\b(?:cricket|football|match|score|weather|movie|song|election|news|"
-                       r"recommend|which (?:phone|mobile)|politics)\b")
+                       r"recommend|which (?:phone|mobile)|politics|ipl|"
+                       r"(?:gold|silver|petrol|stock|share) (?:price|rate|market))\b")
 
 
 class EnglishRules:
     async def read(self, text: str, today: date) -> Reading:
-        text = text.lower().replace("’", "'")
+        text = SKIN_TONE.sub("", text.lower().replace("’", "'"))
         address_ok = bool(ADDRESS_OK.search(text))
         action = ("rto" if RTO.search(text) else "prepaid" if PREPAID.search(text)
                   else "address_update" if ADDRESS.search(text) and not address_ok else None)
         extra = dict(action=action, address_ok=address_ok, wants=bool(WANTS.search(text)),
                      abusive=bool(ABUSE.search(text)), discount=bool(DISCOUNT.search(text)),
                      off_topic=bool(OFF_TOPIC.search(text)))
+        # "What is the score today?" asks about something else: its "today" books nothing.
+        asked = bool(QUESTION.search(text)) and not DELIVERY_WORDS.search(text)
+        if asked and extra["off_topic"] and not (action or extra["wants"]):
+            text = re.sub(r"\b(?:today|tonight)\b", " ", text)
         text = ABUSE.sub(" ", text)  # "u guys r a joke, just send it" is still a yes
 
         rejected_days, rejected_slots = set(), set()
@@ -108,6 +151,10 @@ class EnglishRules:
             else:
                 rejected_days.add(self._day(word, today))
         text = REJECTED.sub(" ", text)
+        for refused in NEGATED_TIME.finditer(text):
+            if refused["word"] != "before" and clock_slot(refused):  # "not before 6" bans nothing
+                rejected_slots.add(clock_slot(refused))
+        text = NEGATED_TIME.sub(" ", text)
 
         day_and_slot = re.compile(rf"\b(?:{DAY_OR_SLOT})\b|{DAY_NUMBER.pattern}")
         found = re.findall(rf"\b(?:{DAY_OR_SLOT})\b", text)
@@ -131,22 +178,28 @@ class EnglishRules:
             far_day = True
 
         slot = next((SLOT_WORDS[w] for w in re.findall(r"[a-z]+", text) if w in SLOT_WORDS), None)
+        time = TIME.search(text)
+        if time and not slot:  # "evening, 6 baje" keeps the word they used
+            slot = clock_slot(time)
 
-        words = re.findall(r"[a-z']+", text)
         rest = text  # the yes check looks at what is left after days, slots and the request
         for said in (RTO, PREPAID, ADDRESS_OK, WANTS):  # "yes, return it" is a yes
             rest = said.sub(" ", rest)
         for phrase in YES_PHRASES:
             rest = rest.replace(phrase, " yes ")
-        rest = day_and_slot.sub(" ", rest)
+        rest = TIME.sub(" ", day_and_slot.sub(" ", rest))
+        soft = bool(SOFT_YES.search(rest))
+        rest = SOFT_YES.sub(" ", rest)
         rest_words = re.findall(r"[a-z'0-9]+", rest)
-        yes = ("?" not in text  # "is that right?" asks, it does not agree
-               and len(slots_named) < 2 and len(days_named) < 2
-               and any(w in YES_WORDS for w in rest_words)
-               and all(w in YES_WORDS | FILLERS for w in rest_words))
-        no = not yes and any(w in NO_WORDS for w in words)
+        agreeing = ("?" not in text  # "is that right?" asks, it does not agree
+                    and len(slots_named) < 2 and len(days_named) < 2
+                    and all(w in YES_WORDS | FILLERS for w in rest_words))
+        yes = agreeing and not soft and any(w in YES_WORDS for w in rest_words)
+        soft_yes = agreeing and soft
+        words = re.findall(r"[a-z']+", SOFT_YES.sub(" ", text))
+        no = not (yes or soft_yes) and any(w in NO_WORDS for w in words)
         return Reading(day, far_day, slot, frozenset(rejected_days), frozenset(rejected_slots),
-                       yes, no, **extra)
+                       yes, no, soft_yes=soft_yes, **extra)
 
     @staticmethod
     def _day(word: str, today: date) -> date:
@@ -162,3 +215,8 @@ class EnglishRules:
             if day.day == number and (month is None or MONTHS[day.month - 1] == month):
                 return day
         return None
+
+    @staticmethod
+    def answer(reading: Reading) -> Reading:
+        """The same message, read as the answer to "Is that right?"."""
+        return replace(reading, yes=True, no=False) if reading.soft_yes else reading

@@ -35,7 +35,7 @@ backend/app/db/                               connection pool and SQL migrations
 backend/app/privacy/                          local address reader (masking still planned)
 backend/tests/                                tests with a fake TMS
 frontend/                                     planned
-evals/                                        planned
+evals/                                        run_samples.py scores the readers on the sample chats
 scripts/                                      one-off tools (TMS probe)
 docs/                                         discovery, decisions, TMS findings
 ```

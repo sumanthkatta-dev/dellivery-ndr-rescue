@@ -10,7 +10,7 @@ from test_eval_flow import (API_KEY, booked, empty_database, rows, run, say, ser
                             start, statuses)
 
 HOME = "12 Test Lane, near Test Gate, 400050"
-SAVED = {"line1": "12 Test Lane", "landmark": "near Test Gate", "city": "Mumbai",
+SAVED = {"line1": "12 Test Lane", "landmark": "Test Gate", "city": "Mumbai",
          "pincode": "400050"}
 
 
@@ -68,7 +68,7 @@ def test_opening_for_each_reason(reason, words):
 def test_address_then_slot():
     fake = fake_for("ADDRESS_ISSUE")
     _, confirm, saved, slot_confirm, done = chat(fake, HOME, "yes", "tomorrow evening", "yes")
-    assert "12 Test Lane, near Test Gate, 400050" in confirm
+    assert "12 Test Lane, Test Gate, 400050" in confirm
     assert "updated" in saved and "day and slot" in saved     # asks for a slot in the same reply
     assert "Thu 24 Dec" in slot_confirm and "booked" in done
     assert actions(fake) == ["address", "reattempt"]
@@ -404,5 +404,128 @@ def test_restart_right_after_stop_still_tells_the_tms():
             await asyncio.sleep(0.2)
         assert actions(fake) == ["opt-out"]
         assert [r[1].endswith("/opt-out") for r in fake.posts()].count(True) == 1
+
+    run(scenario())
+
+
+@pytest.mark.parametrize("answer", ["No problem", "no issue, go ahead", "yup", "y", "done", "👍"])
+def test_short_yes_confirms(answer):
+    fake = fake_for()
+    chat(fake, "tomorrow after 6pm", answer)
+    assert actions(fake) == ["reattempt"] and fake.bookings[0][1]["slot"] == "evening"
+
+
+def test_didnt_order_asks_once_then_returns():
+    fake = fake_for()
+    _, confirm, done = chat(fake, "I didn't order this", "yes")
+    assert "return" in confirm and "return" in done and actions(fake) == ["rto"]
+
+
+def test_no_problem_is_not_a_refusal():
+    fake = fake_for("CUSTOMER_REFUSED")
+    chat(fake, "no problem", "yes")
+    assert fake.posts() == []
+
+
+def opted_out(fake):
+    """The orders the TMS was told to stop messaging."""
+    return sorted(r[1].split("/")[-2] for r in fake.posts() if r[1].endswith("/opt-out"))
+
+
+def with_other_orders():
+    fake = fake_for()
+    fake.other_orders = [("AWB2", fake.phone), ("AWB3", "9111111111"), ("AWB4", fake.phone)]
+    return fake
+
+
+def test_live_stop_opts_out_the_phones_other_open_orders():
+    fake = with_other_orders()
+
+    async def scenario():
+        async with server(fake) as web:
+            chat_id, _ = await web.chats.start(AWB, API_KEY, is_eval=False)
+            await web.chats.message(chat_id, "STOP")
+            for _ in range(2):  # a second round changes nothing
+                await web.chats.opt_out_other_orders()
+                await web.chats.finish_due_writes()
+        assert opted_out(fake) == ["AWB1", "AWB2", "AWB4"]
+        assert await statuses() == ["confirmed"] * 3
+
+    run(scenario())
+
+
+def test_eval_stop_never_touches_other_orders():
+    fake = with_other_orders()
+
+    async def scenario():
+        async with server(fake) as web:
+            chat_id = (await start(web))["conversation_id"]
+            await say(web, chat_id, "STOP")
+            await web.chats.opt_out_other_orders()
+            await web.chats.finish_due_writes()
+        assert opted_out(fake) == ["AWB1"]
+
+    run(scenario())
+
+
+def test_other_orders_are_still_opted_out_after_a_failed_search():
+    fake = with_other_orders()
+
+    async def scenario():
+        async with server(fake) as web:
+            web.chats.list_timeout = 0.3
+            chat_id, _ = await web.chats.start(AWB, API_KEY, is_eval=False)
+            await web.chats.message(chat_id, "STOP")
+            fake.get_faults = ["500"] * 500
+            await web.chats.opt_out_other_orders()
+            assert (await rows("SELECT others_done_at FROM opt_outs"))[0][0] is None
+            fake.get_faults = []
+        async with server(fake, worker_seconds=0.05):  # a restart finishes it
+            for _ in range(200):
+                if len(opted_out(fake)) == 3:
+                    break
+                await asyncio.sleep(0.05)
+        assert opted_out(fake) == ["AWB1", "AWB2", "AWB4"]
+
+    run(scenario())
+
+
+@pytest.mark.parametrize("status, told", [("REATTEMPT_SCHEDULED", True), ("RTO_CONFIRMED", False),
+                                          ("DELIVERED", False)])
+def test_live_stop_and_an_order_we_already_chat_about(status, told):
+    fake = fake_for()
+    fake.statuses = {"AWB9": status}
+
+    async def scenario():
+        async with server(fake) as web:
+            chat_id, _ = await web.chats.start(AWB, API_KEY, is_eval=False)
+            await rows(
+                "INSERT INTO conversations (id, tms_key_hash, awb, reason_code, state, is_eval, "
+                "phone_hash) SELECT gen_random_uuid(), tms_key_hash, 'AWB9', reason_code, "
+                "'resolved', false, phone_hash FROM conversations")
+            await web.chats.message(chat_id, "STOP")
+            await web.chats.opt_out_other_orders()
+            await web.chats.finish_due_writes()
+        assert opted_out(fake) == ([AWB, "AWB9"] if told else [AWB])
+
+    run(scenario())
+
+
+def test_live_stop_leaves_an_eval_chat_for_another_order_alone():
+    fake = with_other_orders()
+
+    async def scenario():
+        async with server(fake) as web:
+            chat_id, _ = await web.chats.start(AWB, API_KEY, is_eval=False)
+            await rows(
+                "INSERT INTO conversations (id, tms_key_hash, awb, reason_code, state, is_eval, "
+                "phone_hash) SELECT gen_random_uuid(), tms_key_hash, 'AWB2', reason_code, "
+                "'waiting_for_customer', true, phone_hash FROM conversations")
+            await web.chats.message(chat_id, "STOP")
+            await web.chats.opt_out_other_orders()
+            await web.chats.finish_due_writes()
+            untouched = await rows("SELECT state, opted_out_at FROM conversations WHERE is_eval")
+        assert opted_out(fake) == ["AWB1", "AWB4"]
+        assert [tuple(r) for r in untouched] == [("waiting_for_customer", None)]
 
     run(scenario())

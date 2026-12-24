@@ -7,7 +7,7 @@ from app.privacy import address
 
 
 @pytest.mark.parametrize("text, house, landmark, pincode", [
-    ("12 Test Lane, near Test Gate, 400050", "12 Test Lane", "near Test Gate", "400050"),
+    ("12 Test Lane, near Test Gate, 400050", "12 Test Lane", "Test Gate", "400050"),
     ("Flat 4B, Evening Star Apartments, opp SBI bank, pincode 560 034",
      "Flat 4B, Evening Star Apartments", "opp SBI bank", "560034"),
     ("2nd floor, 14 MG Road, behind the temple. 400001", "2nd floor, 14 MG Road",

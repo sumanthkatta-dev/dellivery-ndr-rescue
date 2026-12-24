@@ -33,6 +33,8 @@ class FakeTMS:
         self.retry_after = "0.2"
         self.reason = "CUSTOMER_NOT_REACHABLE"
         self.phone = "9000000000"
+        self.other_orders = []  # (awb, phone) of more open orders, listed one to a page
+        self.statuses = {}  # shipment status by awb, where it differs
 
     def client(self):
         return httpx.AsyncClient(transport=httpx.MockTransport(self.handle))
@@ -95,13 +97,25 @@ class FakeTMS:
             if wanted:
                 item["status"] = "open"
             data = [item] if wanted in (None, AWB) else []
-            return httpx.Response(200, json={"data": data, "page": 1, "per_page": 50,
-                                             "total": len(data), "next_page": None})
+            page = int(request.url.params.get("page", 1))
+            if not wanted:
+                others = [{**item, "awb": awb, "ndr_id": awb,
+                           "customer": {**item["customer"], "phone": phone}}
+                          for awb, phone in self.other_orders]
+                data = (data + others)[page - 1:page]
+            more = not wanted and page < 1 + len(self.other_orders)
+            return httpx.Response(200, json={"data": data, "page": page, "per_page": 50,
+                                             "total": len(data),
+                                             "next_page": page + 1 if more else None})
         if path.startswith("/v1/pincodes/"):
             code = path.rsplit("/", 1)[-1]
             return httpx.Response(200, json={"pincode": code, "valid": True,
                                              "serviceable": code != "999999"})
-        return httpx.Response(200, json=copy.deepcopy(self.shipment))
+        awb = path.rsplit("/", 1)[-1]
+        shipment = copy.deepcopy(self.shipment)
+        if awb in self.statuses:
+            shipment["status"] = self.statuses[awb]
+        return httpx.Response(200, json=shipment)
 
     def _apply(self, action, body):
         self.bookings.append((action, body))

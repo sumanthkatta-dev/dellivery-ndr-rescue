@@ -5,7 +5,6 @@ import json
 import logging
 import uuid
 from collections import defaultdict
-from dataclasses import replace
 from datetime import date, datetime
 from typing import Callable
 
@@ -20,6 +19,7 @@ from .dates import open_days, open_slots, show
 from .reader import Reader, Reading
 from .stop import is_opt_out
 from .templates import TEXTS, render
+from .understand import understand
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +32,7 @@ class ChatNotFound(Exception):
     pass
 
 
+FINISHED = ("RTO_CONFIRMED", "DELIVERED")  # shipment states with nothing left to deliver
 FIX_NAMES = {"address_update": "new address", "prepaid": "switch to online payment"}
 SAVED = {"address_update": "address_saved", "prepaid": "prepaid_saved"}
 NO_DRAFT = {"draft_action": None, "draft_house": None, "draft_landmark": None,
@@ -58,6 +59,7 @@ class Chats:
         self.make_client = make_client
         self.now = now
         self.retry_base = retry_base
+        self.list_timeout = 120.0  # per page of the long list, which may wait for the rate limit
         # In memory, so this relies on there being ONE server process (as the limiter does).
         self._locks: defaultdict[uuid.UUID, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._stopped: set[uuid.UUID] = set()  # said STOP: a write in flight must not retry
@@ -174,7 +176,8 @@ class Chats:
 
     async def _block_phone(self, chat_id, phone_hash: str) -> None:
         await self.pool.execute(
-            "INSERT INTO opt_outs (phone_hash) VALUES ($1) ON CONFLICT DO NOTHING", phone_hash)
+            "INSERT INTO opt_outs (phone_hash, conversation_id) VALUES ($1, $2) "
+            "ON CONFLICT DO NOTHING", phone_hash, chat_id)
         others = await self.pool.fetch(
             "UPDATE conversations SET state = 'opted_out', opted_out_at = now() "
             "WHERE phone_hash = $1 AND id <> $2 AND NOT is_eval AND opted_out_at IS NULL "
@@ -189,14 +192,11 @@ class Chats:
         chat_id, state, now = chat["id"], chat["state"], self.now()
         latest = await self._latest_decision(chat_id)
         collecting = chat["draft_action"] == "address_update"
-        reading = await self.reader.read(text, now.date())
-        found = address.read(
-            text, expecting=collecting or reading.action == "address_update",
+        reading, found = await understand(
+            self.reader, text, now.date(), collecting=collecting,
             only_landmark_missing=collecting and missing_parts(chat) == ["landmark"])
-        if found:  # read day, slot and yes from what is left once the address is taken out
-            rest = await self.reader.read(found.rest, now.date())
-            reading = replace(rest, action="address_update", abusive=reading.abusive,
-                              discount=reading.discount)
+        if state == "confirming":
+            reading = self.reader.answer(reading)
 
         wants_a_time = bool(reading.day or reading.far_day or reading.slot
                             or reading.rejected_days or reading.rejected_slots)
@@ -556,6 +556,71 @@ class Chats:
             except Exception as error:
                 log.error("opt-out of chat %s not saved: %s", chat_id, type(error).__name__)
 
+    async def opt_out_other_orders(self) -> None:
+        """After a live STOP: save an opt-out for the phone's other open orders.
+
+        The retry job sends them. It can take minutes (the TMS list is long and rate limited),
+        so it runs beside the retries, and is marked done only at the end.
+        """
+        for row in await self.pool.fetch(
+                "SELECT phone_hash, conversation_id FROM opt_outs "
+                "WHERE conversation_id IS NOT NULL AND others_done_at IS NULL"):
+            try:
+                await self._opt_out_others(row["phone_hash"], row["conversation_id"])
+            except Exception as error:  # tried again next round
+                log.error("other orders of chat %s not opted out: %s",
+                          row["conversation_id"], type(error).__name__)
+
+    async def _opt_out_others(self, phone_hash: str, stop_chat) -> None:
+        chat = await self._chat(stop_chat)
+        # Orders we already hold a chat for first: these need no TMS search. A booked delivery
+        # is still open, though the TMS no longer lists it, so the shipment is what we check.
+        for other in await self.pool.fetch(
+                "SELECT id, awb, tms_key_hash FROM conversations "
+                "WHERE phone_hash = $1 AND id <> $2 AND NOT is_eval", phone_hash, stop_chat):
+            client = await self._client(other["id"])
+            if client is None and other["tms_key_hash"] == chat["tms_key_hash"]:
+                await self._update(other["id"], tms_key_encrypted=chat["tms_key_encrypted"])
+                client = await self._client(other["id"])
+            if client is None:  # its key is deleted: nothing can be sent for it
+                await self._update(other["id"], ops_label="Opt-out not sent to the TMS")
+                continue
+            shipment = await client.get_shipment(other["awb"], background=True,
+                                                 timeout=self.list_timeout)
+            if shipment.status not in FINISHED:
+                await self._opt_out_order(other["id"])
+
+        client = await self._client(stop_chat)
+        if client is None:
+            raise LookupError("no TMS key")
+        page = 1
+        while page:
+            listed = await client.list_ndrs(status="open", page=page, background=True,
+                                            timeout=self.list_timeout)
+            for ndr in listed.data:
+                phone = ndr.customer.phone if ndr.customer else None
+                if ndr.awb == chat["awb"] or self.keys.phone_hash(phone) != phone_hash:
+                    continue
+                # An eval chat for this order is left alone: the WHERE returns no row for it.
+                other_id = await self.pool.fetchval(
+                    "INSERT INTO conversations (id, tms_key_hash, tms_key_encrypted, awb, "
+                    "reason_code, state, is_eval, phone_hash, opted_out_at) "
+                    "VALUES ($1, $2, $3, $4, $5, 'opted_out', false, $6, now()) "
+                    "ON CONFLICT (tms_key_hash, awb) DO UPDATE SET "
+                    "tms_key_encrypted = EXCLUDED.tms_key_encrypted "
+                    "WHERE NOT conversations.is_eval RETURNING id",
+                    uuid.uuid4(), chat["tms_key_hash"], chat["tms_key_encrypted"], ndr.awb,
+                    ndr.reason_code, phone_hash)
+                if other_id:
+                    await self._opt_out_order(other_id)
+            page = listed.next_page
+        await self.pool.execute(
+            "UPDATE opt_outs SET others_done_at = now() WHERE phone_hash = $1", phone_hash)
+
+    async def _opt_out_order(self, chat_id) -> None:
+        async with self._locks[chat_id]:
+            await self._save_opt_out(chat_id, await self._client(chat_id))
+
     async def _finish(self, write_id: int, chat_id) -> None:
         try:
             async with self._locks[chat_id]:
@@ -581,6 +646,8 @@ class Chats:
             "UPDATE conversations c SET tms_key_encrypted = NULL "
             "WHERE tms_key_encrypted IS NOT NULL "
             "AND last_message_at < now() - interval '24 hours' "
+            "AND NOT EXISTS (SELECT 1 FROM opt_outs o WHERE o.conversation_id = c.id "
+            "AND o.others_done_at IS NULL) "
             "AND NOT EXISTS (SELECT 1 FROM tms_writes w WHERE w.conversation_id = c.id "
             "AND w.status = ANY($1::text[]))", list(writes.UNFINISHED))
 

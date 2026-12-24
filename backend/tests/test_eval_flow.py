@@ -3,7 +3,6 @@
 import asyncio
 import contextlib
 import logging
-import os
 from datetime import date, datetime
 
 import asyncpg
@@ -14,10 +13,9 @@ from cryptography.fernet import Fernet
 from app.agent.dates import IST
 from app.main import create_app
 from app.tms.limiter import RateLimiter
+from database import DATABASE_URL
 from fake_tms import AWB, FakeTMS
 
-DATABASE_URL = os.getenv("TEST_DATABASE_URL",
-                         "postgresql://postgres:postgres@127.0.0.1:5433/ndr_test")
 SECRET = Fernet.generate_key().decode()
 API_KEY = "eval-key-do-not-leak"
 WEDNESDAY = datetime(2026, 12, 23, 10, 0, tzinfo=IST)
