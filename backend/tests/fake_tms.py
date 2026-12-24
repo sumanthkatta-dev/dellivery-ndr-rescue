@@ -31,6 +31,8 @@ class FakeTMS:
         self.get_faults = []
         self.requests = []     # (method, path, key, body, time)
         self.retry_after = "0.2"
+        self.reason = "CUSTOMER_NOT_REACHABLE"
+        self.phone = "9000000000"
 
     def client(self):
         return httpx.AsyncClient(transport=httpx.MockTransport(self.handle))
@@ -86,8 +88,9 @@ class FakeTMS:
     def _get(self, request):
         path = request.url.path
         if path == "/v1/ndr":  # like the sandbox, listed items have no "status"
-            item = {"ndr_id": "N1", "awb": AWB, "reason_code": "ADDRESS_ISSUE",
-                    "customer": {"name": "T", "phone": "x", "preferred_language": None}}
+            item = {"ndr_id": "N1", "awb": AWB, "reason_code": self.reason,
+                    "address": {"line1": "old lane", "city": "Mumbai", "pincode": "400013"},
+                    "customer": {"name": "T", "phone": self.phone, "preferred_language": None}}
             wanted = request.url.params.get("awb")
             if wanted:
                 item["status"] = "open"

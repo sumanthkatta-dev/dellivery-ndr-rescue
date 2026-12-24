@@ -28,11 +28,11 @@ Folders marked "planned" do not exist yet. Tests need Postgres: `docker compose 
 
 ```text
 backend/app/tms/                              TMS client, rate limiter, saved writes
-backend/app/agent/                            dates, message reader, replies, chat flow
+backend/app/agent/                            dates, message reader, STOP check, replies, chat flow
 backend/app/api/                              eval endpoints
 backend/app/worker/                           finishes unfinished writes
 backend/app/db/                               connection pool and SQL migrations
-backend/app/privacy/                          planned
+backend/app/privacy/                          local address reader (masking still planned)
 backend/tests/                                tests with a fake TMS
 frontend/                                     planned
 evals/                                        planned

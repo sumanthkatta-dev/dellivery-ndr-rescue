@@ -123,3 +123,18 @@ Run on Thursday 24 Dec 2026 at about 16:35 IST with `python scripts/probe_tms.py
 - **Proven:** the TMS refuses a Sunday that is inside the date range, with its own error code.
 - **Design:** keep refusing Sunday in our own code, so the customer is offered another day before anything is sent.
 - Two reads returned HTTP 500 during the run and succeeded on retry.
+
+## 11. The four other writes through our client
+
+Run on 24 Dec 2026 with `scripts/smoke_outcomes.py`, one fresh NDR each. All confirmed on the first attempt.
+
+| Sent | Read afterwards |
+|---|---|
+| Address | All four fields saved, including `landmark`; `status` stays NDR |
+| Re-attempt, then address | The booking is still there, and the address write's reply shows it |
+| Prepaid | `payment_mode` = `PREPAID_PENDING`, `payment_link` present |
+| RTO | `status` = `RTO_CONFIRMED` |
+| Opt-out | `opted_out` = true |
+
+- **Proven:** an address change does not remove an existing booking.
+- **Unknown:** the same for a prepaid switch after a booking (not tested).

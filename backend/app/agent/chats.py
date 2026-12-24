@@ -5,18 +5,21 @@ import json
 import logging
 import uuid
 from collections import defaultdict
+from dataclasses import replace
 from datetime import date, datetime
 from typing import Callable
 
 from app.db import add_event
 from app.keys import KeyBox
+from app.privacy import address
 from app.tms import writes
 from app.tms.client import TMSClient
 from app.tms.errors import TmsError
 
 from .dates import open_days, open_slots, show
 from .reader import Reader, Reading
-from .templates import render
+from .stop import is_opt_out
+from .templates import TEXTS, render
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +30,18 @@ class ShipmentNotFound(Exception):
 
 class ChatNotFound(Exception):
     pass
+
+
+FIX_NAMES = {"address_update": "new address", "prepaid": "switch to online payment"}
+SAVED = {"address_update": "address_saved", "prepaid": "prepaid_saved"}
+NO_DRAFT = {"draft_action": None, "draft_house": None, "draft_landmark": None,
+            "draft_pincode": None}
+
+
+def missing_parts(draft) -> list[str]:
+    parts = (("draft_house", "house or flat number"), ("draft_landmark", "landmark"),
+             ("draft_pincode", "6-digit pincode"))
+    return [name for column, name in parts if not draft[column]]
 
 
 def either(words: list[str]) -> str:
@@ -45,128 +60,317 @@ class Chats:
         self.retry_base = retry_base
         # In memory, so this relies on there being ONE server process (as the limiter does).
         self._locks: defaultdict[uuid.UUID, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._stopped: set[uuid.UUID] = set()  # said STOP: a write in flight must not retry
+        self._opting_out: set[uuid.UUID] = set()  # a STOP message is being handled right now
 
     # ---------- the two things the eval endpoints do ----------
 
-    async def start(self, awb: str, api_key: str) -> tuple[uuid.UUID, list[str]]:
+    async def start(self, awb: str, api_key: str, *,
+                    is_eval: bool = True) -> tuple[uuid.UUID, list[str]]:
         ndr = await self.make_client(api_key).get_ndr(awb)
         fingerprint = self.keys.fingerprint(api_key)
         existing = await self.pool.fetchval(
             "SELECT id FROM conversations WHERE tms_key_hash = $1 AND awb = $2", fingerprint, awb)
         if ndr is None and existing is None:
             raise ShipmentNotFound
+        city = ndr.address.city if ndr and ndr.address else None
+        phone = self.keys.phone_hash(ndr.customer.phone if ndr and ndr.customer else None)
         # One chat per key and AWB: starting again reuses it and keeps counting decisions.
         chat_id = await self.pool.fetchval(
             "INSERT INTO conversations (id, tms_key_hash, tms_key_encrypted, awb, reason_code, "
-            "state) VALUES ($1, $2, $3, $4, $5, 'waiting_for_customer') "
+            "state, is_eval, city, phone_hash) "
+            "VALUES ($1, $2, $3, $4, $5, 'waiting_for_customer', $6, $7, $8) "
             "ON CONFLICT (tms_key_hash, awb) DO UPDATE SET "
-            "tms_key_encrypted = EXCLUDED.tms_key_encrypted, last_message_at = now() "
+            "tms_key_encrypted = EXCLUDED.tms_key_encrypted, last_message_at = now(), "
+            "city = COALESCE(EXCLUDED.city, conversations.city), "
+            "phone_hash = COALESCE(EXCLUDED.phone_hash, conversations.phone_hash) "
             "RETURNING id",
             uuid.uuid4(), fingerprint, self.keys.encrypt(api_key), awb,
-            ndr.reason_code if ndr else "UNKNOWN")
+            ndr.reason_code if ndr else "UNKNOWN", is_eval, city, phone)
 
         async with self._locks[chat_id]:
             chat = await self._chat(chat_id)
-            if chat["state"] == "opted_out":
+            if chat["opted_out_at"]:
                 return chat_id, []
-            await self._update(chat_id, state="waiting_for_customer", draft_date=None,
-                               draft_slot=None, unclear_count=0)
-            await add_event(self.pool, chat_id, "conversation_opened", chat["reason_code"])
-            reply = await self._say(chat_id, "opening", awb=awb)
+            if not chat["is_eval"] and await self.pool.fetchval(
+                    "SELECT 1 FROM opt_outs WHERE phone_hash = $1", chat["phone_hash"]):
+                await self._update(chat_id, state="opted_out", opted_out_at=self.now())
+                return chat_id, []
+            reason = chat["reason_code"]
+            about_address = reason == "ADDRESS_ISSUE"
+            await self._update(
+                chat_id, state="collecting_details" if about_address else "waiting_for_customer",
+                draft_date=None, draft_slot=None, unclear_count=0,
+                **{**NO_DRAFT, "draft_action": "address_update" if about_address else None})
+            await add_event(self.pool, chat_id, "conversation_opened", reason)
+            known = f"opening_{reason}"
+            reply = await self._say(chat_id, known if known in TEXTS else "opening", awb=awb)
             await self._record(chat_id, "agent", reply)
             return chat_id, [reply]
 
     async def message(self, chat_id: uuid.UUID, text: str) -> list[str]:
+        if is_opt_out(text):  # first, and without waiting for the chat's lock
+            self._opting_out.add(chat_id)
+            try:
+                return await self._opt_out(chat_id, text)
+            finally:
+                self._opting_out.discard(chat_id)
         async with self._locks[chat_id]:  # taken first, so messages keep their arrival order
             chat = await self._chat(chat_id)
-            await self._record(chat_id, "customer", text)
-            await self.pool.execute(
-                "UPDATE conversations SET last_message_at = now() WHERE id = $1", chat_id)
-            if chat["state"] == "opted_out":
+            await self._received(chat_id, text)
+            if chat["opted_out_at"]:
                 return []
-            reply = await self._reply(chat, text)
+            notice = await self._take_notice(chat_id)
+            reply = await self._reply(await self._chat(chat_id), text)
+            if (await self._chat(chat_id))["opted_out_at"]:
+                return []  # STOP arrived while we were working: drop this reply
+            if reply is None:  # nothing new was asked of a chat that is with our team
+                reply = notice or await self._waiting_for_team(chat_id)
+            elif notice:
+                reply = f"{notice} {reply}"
             await self._record(chat_id, "agent", reply)
             return [reply]
 
+    async def _received(self, chat_id, text: str) -> None:
+        await self._record(chat_id, "customer", text)
+        await self.pool.execute(
+            "UPDATE conversations SET last_message_at = now() WHERE id = $1", chat_id)
+
+    async def _opt_out(self, chat_id, text: str) -> list[str]:
+        """Block here first, then tell the TMS, confirm once, and say nothing ever again."""
+        chat = await self._chat(chat_id)
+        self._stopped.add(chat_id)
+        await self.pool.execute(
+            "UPDATE conversations SET state = 'opted_out', stop_pending = true, "
+            "opted_out_at = COALESCE(opted_out_at, now()) WHERE id = $1", chat_id)
+        if not chat["is_eval"] and chat["phone_hash"]:  # eval chats block only themselves
+            await self._block_phone(chat_id, chat["phone_hash"])
+
+        async with self._locks[chat_id]:
+            await self._received(chat_id, text)
+            client = await self._client(chat_id)
+            write_id = await self._save_opt_out(chat_id, client)
+            if write_id is None:  # already confirmed once
+                return []
+            if client:
+                await writes.send(self.pool, client, write_id, now=self.now(),
+                                  retry_base=self.retry_base)
+            else:
+                await self._update(chat_id, ops_label="Opt-out not sent to the TMS")
+            reply = await self._say(chat_id, "opted_out")
+            await self._record(chat_id, "agent", reply)
+            return [reply]
+
+    async def _save_opt_out(self, chat_id, client: TMSClient | None) -> int | None:
+        """Saves the opt-out write if there is none yet. The caller holds the chat's lock."""
+        write_id = None
+        if not await self.pool.fetchval("SELECT 1 FROM tms_writes WHERE conversation_id = $1 "
+                                        "AND action = 'opt_out'", chat_id):
+            if client:
+                await writes.record_landed(self.pool, client, chat_id)
+            [write_id] = await writes.save(self.pool, chat_id, [("opt_out", {})])
+        await self._update(chat_id, stop_pending=False)
+        return write_id
+
+    async def _block_phone(self, chat_id, phone_hash: str) -> None:
+        await self.pool.execute(
+            "INSERT INTO opt_outs (phone_hash) VALUES ($1) ON CONFLICT DO NOTHING", phone_hash)
+        others = await self.pool.fetch(
+            "UPDATE conversations SET state = 'opted_out', opted_out_at = now() "
+            "WHERE phone_hash = $1 AND id <> $2 AND NOT is_eval AND opted_out_at IS NULL "
+            "RETURNING id", phone_hash, chat_id)
+        for other in others:
+            self._stopped.add(other["id"])
+            await writes.retire(self.pool, other["id"], writes.UNFINISHED)
+
     # ---------- deciding what to say ----------
 
-    async def _reply(self, chat, text: str) -> str:
+    async def _reply(self, chat, text: str) -> str | None:
         chat_id, state, now = chat["id"], chat["state"], self.now()
+        latest = await self._latest_decision(chat_id)
+        collecting = chat["draft_action"] == "address_update"
         reading = await self.reader.read(text, now.date())
-        latest = await self._latest_write(chat_id)
+        found = address.read(
+            text, expecting=collecting or reading.action == "address_update",
+            only_landmark_missing=collecting and missing_parts(chat) == ["landmark"])
+        if found:  # read day, slot and yes from what is left once the address is taken out
+            rest = await self.reader.read(found.rest, now.date())
+            reading = replace(rest, action="address_update", abusive=reading.abusive,
+                              discount=reading.discount)
+
         wants_a_time = bool(reading.day or reading.far_day or reading.slot
                             or reading.rejected_days or reading.rejected_slots)
+        request = bool(wants_a_time or reading.action or reading.wants or reading.address_ok)
 
-        if state == "needs_ops" and not (reading.day or reading.slot):
-            failed = latest and latest["status"] in ("rejected", "mismatch")
-            return await self._say(chat_id, "failed" if failed else "needs_ops")
+        if reading.discount and not request:  # asking for money back is asking for something
+            return await self._say(chat_id, "no_discount")
+        if reading.abusive and not (request or reading.yes or reading.no):
+            return await self._close_politely(chat_id)
+        if reading.off_topic and not (request or reading.yes or reading.no):
+            return f"{await self._say(chat_id, 'off_topic')} {await self._question(chat)}"
+        if state == "needs_ops" and not (reading.day or reading.slot or reading.action
+                                         or reading.wants):
+            return None
 
         if not reading.understood:
             if state in ("writing", "resolved") and latest:
                 return await self._report(chat_id, latest)
             count = chat["unclear_count"] + 1
             await self._update(chat_id, unclear_count=count)
-            if count >= 2:
+            if count >= (3 if collecting else 2):  # an address gets one part at a time first
                 return await self._hand_over(chat_id)
-            if state == "confirming":
-                return await self._say(chat_id, "yes_or_no", day=show(chat["draft_date"]),
-                                       slot=chat["draft_slot"])
-            return await self._say(chat_id, "ask_both")
+            return await self._question(chat, one_part=True)
         await self._update(chat_id, unclear_count=0)
 
         # "Yes, tomorrow evening" agrees if it repeats the choice we asked about.
-        agrees = (reading.yes and not reading.far_day
+        agrees = (reading.yes and not found and not reading.far_day
                   and not reading.rejected_days and not reading.rejected_slots
+                  and reading.action in (None, chat["draft_action"])
                   and reading.day in (None, chat["draft_date"])
                   and reading.slot in (None, chat["draft_slot"]))
         if state == "confirming" and agrees:
-            return await self._confirm(chat, now, latest)
-        if wants_a_time:
-            return await self._choose(chat, reading, now, latest)
-        if reading.yes:
-            if latest:
+            reply = await self._confirm(chat, now, latest)
+        elif request:
+            if reading.wants and not (wants_a_time or reading.action):
+                drafted = chat["draft_action"]
+                if drafted == "rto" or (drafted is None and state != "confirming"):
+                    await self._update(chat_id, state="collecting_details", **NO_DRAFT)
+                    return await self._say(chat_id, "ask_both")
+                return await self._question(chat)
+            reply = await self._choose(chat, reading, found, now, latest)
+        elif reading.yes:
+            if latest and state in ("writing", "resolved"):
                 return await self._report(chat_id, latest)
-            return await self._say(chat_id, "ask_both")
-        # a plain "no"
-        if state in ("confirming", "collecting_details"):
-            await writes.retire(self.pool, chat_id, ("not_sent",))
-            await self._update(chat_id, state="collecting_details", draft_date=None,
-                               draft_slot=None)
-            return await self._say(chat_id, "ask_both")
-        return await self._hand_over(chat_id)  # they may not want it: not handled yet
+            return await self._question(chat)  # "yes" to an either/or question: ask which
+        else:
+            reply = await self._said_no(chat, now, latest)
+        if reading.discount:
+            reply = f"{await self._say(chat_id, 'no_discount_note')} {reply}"
+        return reply
 
-    async def _choose(self, chat, reading: Reading, now: datetime, latest) -> str:
+    async def _said_no(self, chat, now: datetime, latest) -> str:
+        chat_id, state, reason = chat["id"], chat["state"], chat["reason_code"]
+        if state == "waiting_for_customer" and reason in ("CUSTOMER_REFUSED",
+                                                          "CUSTOMER_NOT_REACHABLE"):
+            return await self._choose(chat, Reading(action="rto"), address.Found(), now, latest)
+        if state not in ("confirming", "collecting_details"):
+            return await self._hand_over(chat_id)
+        if state == "collecting_details" and self._fix_without_booking(latest):
+            return await self._hand_over(chat_id)  # saved, but they give no day
+        await writes.retire(self.pool, chat_id, ("not_sent",), ("reattempt", "rto"))
+        keep = "address_update" if chat["draft_action"] == "address_update" else None
+        standing = await self._standing_booking(chat_id, now.date())
+        if standing and not keep:
+            day, slot = standing
+            await self._update(chat_id, state="resolved", draft_date=day, draft_slot=slot,
+                               **NO_DRAFT)
+            return await self._say(chat_id, "already_booked", day=show(day), slot=slot)
+        await self._update(chat_id, state="collecting_details", draft_date=None, draft_slot=None,
+                           **{**NO_DRAFT, "draft_action": keep})
+        if keep:
+            return await self._say(chat_id, "ask_address",
+                                   missing="house or flat number, landmark and 6-digit pincode")
+        return await self._say(chat_id, "ask_want_or_return"
+                               if chat["draft_action"] == "rto" else "ask_both")
+
+    async def _standing_booking(self, chat_id, today: date) -> tuple[date, str] | None:
+        """The delivery that is booked now, if a later return has not replaced it."""
+        write = await self.pool.fetchrow(
+            "SELECT * FROM tms_writes WHERE conversation_id = $1 AND status = 'confirmed' "
+            "AND action IN ('reattempt', 'rto') ORDER BY id DESC LIMIT 1", chat_id)
+        if write is None or write["action"] == "rto":
+            return None
+        day, slot = self._choice(write)
+        return (day, slot) if day >= today else None
+
+    async def _question(self, chat, *, one_part: bool = False) -> str:
+        """The question this chat is waiting on."""
+        chat_id, state = chat["id"], chat["state"]
+        if state == "confirming":
+            if chat["draft_action"] is None:
+                return await self._say(chat_id, "yes_or_no", day=show(chat["draft_date"]),
+                                       slot=chat["draft_slot"])
+            return await self._confirmation(chat_id, chat)
+        if chat["draft_action"] == "address_update" and missing_parts(chat):
+            missing = missing_parts(chat)
+            return await self._say(chat_id, "ask_address",
+                                   missing=missing[0] if one_part else ", ".join(missing))
+        if state == "waiting_for_customer" and chat["reason_code"] == "CUSTOMER_REFUSED":
+            return await self._say(chat_id, "ask_want_or_return")
+        if state == "waiting_for_customer" and chat["reason_code"] == "COD_NOT_READY":
+            return await self._say(chat_id, "ask_pay_or_slot")
+        return await self._say(chat_id, "ask_both")
+
+    async def _choose(self, chat, reading: Reading, found: address.Found, now: datetime,
+                      latest) -> str:
         """Merge the message into the draft, check the rules, and ask for what is missing."""
-        chat_id = chat["id"]
+        chat_id, state = chat["id"], chat["state"]
+        draft = {column: chat[column] for column in NO_DRAFT}
         day: date | None = chat["draft_date"]
         slot: str | None = chat["draft_slot"]
+
+        action = draft["draft_action"]
+        if reading.action:
+            action = reading.action
+        elif action == "rto" or (action == "address_update" and reading.address_ok
+                                 and not (draft["draft_house"] or draft["draft_pincode"])):
+            action = None  # they say the address we hold is right, and have not typed another
+        # A fix asked for after a booking does not carry the booked day into a new booking.
+        if action == "rto" or (state in ("resolved", "writing") and reading.action):
+            day = slot = None
+        draft["draft_action"] = action
+        if action != "address_update":
+            draft.update(NO_DRAFT, draft_action=action)
+
         if day in reading.rejected_days:
             day = None
         if slot in reading.rejected_slots:
             slot = None
-        day = reading.day or day
-        slot = reading.slot or slot
+        if action != "rto":
+            day = reading.day or day
+            slot = reading.slot or slot
         if reading.far_day:
             day = None
 
-        # A choice they have moved away from must not be sent if it has not left yet.
-        if latest and (day, slot) != self._choice(latest):
-            await writes.retire(self.pool, chat_id, ("not_sent",))
+        # A booking or return they have moved away from must not be sent if it has not left yet.
+        booking = next((w for w in latest if w["action"] in ("reattempt", "rto")), None)
+        if booking and (action == "rto" or booking["action"] == "rto"
+                        or (day, slot) != self._choice(booking)):
+            await writes.retire(self.pool, chat_id, ("not_sent",), ("reattempt", "rto"))
+
+        problem = None  # what is wrong with the pincode, if anything
+        if action == "address_update":
+            draft["draft_house"] = found.house or draft["draft_house"]
+            draft["draft_landmark"] = found.landmark or draft["draft_landmark"]
+            if found.pincode:
+                problem = await self._check_pincode(chat_id, found.pincode)
+                draft["draft_pincode"] = None if problem else found.pincode
+            elif found.short_pincode:
+                problem, draft["draft_pincode"] = "short_pincode", None
+
+        async def save(state: str, day, slot) -> None:
+            await self._update(chat_id, state=state, draft_date=day, draft_slot=slot, **draft)
 
         days = either([show(d) for d in open_days(now)])
         if reading.far_day or (day and not open_slots(day, now)):
-            await self._update(chat_id, state="collecting_details", draft_date=None,
-                               draft_slot=slot)
+            await save("collecting_details", None, slot)
             return await self._say(chat_id, "bad_day", days=days)
         if day and slot and slot not in open_slots(day, now):
-            await self._update(chat_id, state="collecting_details", draft_date=day,
-                               draft_slot=None)
+            await save("collecting_details", day, None)
             return await self._say(chat_id, "bad_slot", day=show(day),
                                    slots=either(open_slots(day, now)))
-        await self._update(chat_id, state="confirming" if day and slot else "collecting_details",
-                           draft_date=day, draft_slot=slot)
-        if day and slot:
-            return await self._say(chat_id, "confirm", day=show(day), slot=slot)
+
+        missing = missing_parts(draft) if action == "address_update" else []
+        half = bool(day) != bool(slot)
+        ready = action == "rto" or (not missing and not half and bool(action or day))
+        await save("confirming" if ready else "collecting_details", day, slot)
+        if problem:
+            return await self._say(chat_id, problem)
+        if missing:
+            return await self._say(chat_id, "ask_address", missing=", ".join(missing))
+        if ready:
+            return await self._confirmation(chat_id, {**draft, "draft_date": day,
+                                                      "draft_slot": slot})
         if day:
             return await self._say(chat_id, "ask_slot", day=show(day),
                                    slots=either(open_slots(day, now)))
@@ -174,65 +378,183 @@ class Chats:
             return await self._say(chat_id, "ask_day", slot=slot, days=days)
         return await self._say(chat_id, "ask_both")
 
-    async def _confirm(self, chat, now: datetime, latest) -> str:
-        chat_id, day, slot = chat["id"], chat["draft_date"], chat["draft_slot"]
-        if slot not in open_slots(day, now):  # time has passed since we asked
-            return await self._choose(chat, Reading(), now, latest)
+    async def _confirmation(self, chat_id, draft) -> str:
+        action, day, slot = draft["draft_action"], draft["draft_date"], draft["draft_slot"]
+        if action == "rto":
+            return await self._say(chat_id, "confirm_rto")
+        values = {"day": show(day), "slot": slot} if day else {}
+        if action == "address_update":
+            values["address"] = ", ".join(
+                draft[c] for c in ("draft_house", "draft_landmark", "draft_pincode"))
+            return await self._say(chat_id, "confirm_address_day" if day else "confirm_address",
+                                   **values)
+        if action == "prepaid":
+            return await self._say(chat_id, "confirm_prepaid_day" if day else "confirm_prepaid",
+                                   **values)
+        return await self._say(chat_id, "confirm", **values)
 
-        if latest and self._choice(latest) == (day, slot):
-            if latest["status"] == "confirmed":
-                await self._update(chat_id, state="resolved")
-                return await self._say(chat_id, "already_booked", day=show(day), slot=slot)
-            if latest["status"] in writes.UNFINISHED:  # the worker is already on it
-                await self._update(chat_id, state="writing")
-                return await self._say(chat_id, "processing", day=show(day), slot=slot)
-
+    async def _check_pincode(self, chat_id, pincode: str) -> str | None:
         client = await self._client(chat_id)
         if client is None:
-            return await self._hand_over(chat_id)
-        if latest and latest["status"] in ("pending", "unknown"):
-            await self._check_before_retiring(client, chat, latest)
-
-        payload = {"date": day.isoformat(), "slot": slot, "note": ""}
-        [write_id] = await writes.save(self.pool, chat_id, [("reattempt", payload)])
-        await writes.send(self.pool, client, write_id, now=now, retry_base=self.retry_base)
-        write = await self._latest_write(chat_id)
-        if write["status"] == "confirmed":
-            return await self._say(chat_id, "booked", day=show(day), slot=slot)
-        return await self._report(chat_id, write)
-
-    async def _check_before_retiring(self, client: TMSClient, chat, old) -> None:
-        """Record whether the older choice reached the TMS. It is never resent either way."""
-        day, slot = self._choice(old)
+            return "unchecked_pincode"
         try:
-            booked = (await client.get_shipment(chat["awb"], timeout=5.0)).next_attempt
+            checked = await client.check_pincode(pincode, timeout=5.0)
         except TmsError:
-            return
-        if booked and (booked.date, booked.slot) == (day.isoformat(), slot):
-            await self.pool.execute("UPDATE tms_writes SET status = 'confirmed', "
-                                    "updated_at = now() WHERE id = $1", old["id"])
-            await add_event(self.pool, chat["id"], "write_confirmed",
-                            f"decision {old['decision_number']}")
+            return "unchecked_pincode"  # not the same as "we do not deliver there"
+        return None if checked.serviceable else "unserved_pincode"
 
-    async def _report(self, chat_id, write) -> str:
-        day, slot = self._choice(write)
-        name = {"confirmed": "already_booked", "rejected": "failed", "mismatch": "failed",
-                "superseded": "ask_both"}.get(write["status"], "processing")
-        return await self._say(chat_id, name, day=show(day), slot=slot)
+    async def _confirm(self, chat, now: datetime, latest) -> str:
+        chat_id, day, slot = chat["id"], chat["draft_date"], chat["draft_slot"]
+        action = chat["draft_action"]
+        if day and slot not in open_slots(day, now):  # time has passed since we asked
+            return await self._choose(chat, Reading(), address.Found(), now, latest)
+
+        client = await self._client(chat_id)
+        changes = []
+        if action == "address_update":
+            city = chat["city"]
+            if not city and client:
+                try:
+                    shipment = await client.get_shipment(chat["awb"], timeout=5.0)
+                    city = shipment.address.city if shipment.address else None
+                except TmsError:
+                    pass
+            if not city:
+                return await self._hand_over(chat_id)
+            changes.append((action, {"line1": chat["draft_house"],
+                                     "landmark": chat["draft_landmark"], "city": city,
+                                     "pincode": chat["draft_pincode"]}))
+        elif action == "prepaid":
+            changes.append((action, {}))
+        elif action == "rto":
+            changes.append((action, {"reason": "customer asked to return"}))
+        if day and action != "rto":
+            changes.append(("reattempt", {"date": day.isoformat(), "slot": slot, "note": ""}))
+
+        if changes == [(w["action"], json.loads(w["payload"])) for w in latest]:
+            if all(w["status"] == "confirmed" for w in latest):
+                await self._update(chat_id, state="resolved", **NO_DRAFT)
+                return await self._report(chat_id, latest)
+            if any(w["status"] in writes.UNFINISHED for w in latest):  # the worker is on it
+                await self._update(chat_id, state="writing", **NO_DRAFT)
+                return await self._report(chat_id, latest)
+
+        if client is None:
+            return await self._hand_over(chat_id)
+        await writes.record_landed(self.pool, client, chat_id)
+        try:
+            ids = await writes.save(self.pool, chat_id, changes)
+        except writes.Blocked:
+            return ""  # opted out meanwhile; message() drops the reply
+        await self._update(chat_id, **NO_DRAFT)
+        await writes.send_all(self.pool, client, ids, now=now, retry_base=self.retry_base,
+                              stopped=lambda: chat_id in self._stopped)
+        done = await self._latest_decision(chat_id)
+        if not all(w["status"] == "confirmed" for w in done):
+            return await self._report(chat_id, done)
+        booked = next((w for w in done if w["action"] == "reattempt"), None)
+        if booked is None:
+            return await self._report(chat_id, done)
+        day, slot = self._choice(booked)
+        if done[0]["action"] in SAVED:
+            saved = await self._say(chat_id, SAVED[done[0]["action"]])
+            return await self._say(chat_id, "saved_and_booked", saved=saved, day=show(day),
+                                   slot=slot)
+        return await self._say(chat_id, "booked", day=show(day), slot=slot)
+
+    async def _report(self, chat_id, latest) -> str:
+        """Where the latest decision stands."""
+        statuses = {w["status"] for w in latest}
+        booking = next((w for w in latest if w["action"] == "reattempt"), None)
+        only_booking = booking is not None and len(latest) == 1
+        day, slot = self._choice(booking) if booking else (None, None)
+        if statuses & {"rejected", "mismatch"}:
+            return await self._say(chat_id, "failed" if only_booking else "failed_change")
+        if statuses & set(writes.UNFINISHED):
+            if only_booking:
+                return await self._say(chat_id, "processing", day=show(day), slot=slot)
+            return await self._say(chat_id, "processing_change")
+        if "confirmed" not in statuses:
+            return await self._say(chat_id, "ask_both")
+        if booking and booking["status"] == "confirmed":
+            return await self._say(chat_id, "already_booked", day=show(day), slot=slot)
+        if latest[0]["action"] == "rto":
+            return await self._say(chat_id, "returned")
+        return await self._after_fix(chat_id, latest[0]["action"])
+
+    async def _after_fix(self, chat_id, action: str) -> str:
+        """A fix is saved. Repeat the booked day if there is one, else ask for one."""
+        chat = await self._chat(chat_id)
+        saved = await self._say(chat_id, SAVED[action])
+        if chat["state"] != "resolved":  # "resolved" means the TMS shows a booked delivery
+            return await self._say(chat_id, "need_slot", saved=saved)
+        client = await self._client(chat_id)
+        try:
+            booked = (await client.get_shipment(chat["awb"], timeout=5.0)).next_attempt if client \
+                else None
+        except TmsError:
+            booked = None
+        if booked is None:
+            return await self._say(chat_id, "stays_booked_no_date", saved=saved)
+        return await self._say(chat_id, "stays_booked", saved=saved,
+                               day=show(date.fromisoformat(booked.date)), slot=booked.slot)
+
+    @staticmethod
+    def _fix_without_booking(latest) -> bool:
+        return bool(latest) and all(w["action"] in writes.FIXES and w["status"] == "confirmed"
+                                    for w in latest)
+
+    async def _close_politely(self, chat_id) -> str:
+        """Abuse with nothing asked: no TMS write, and drop what has not been sent."""
+        await writes.retire(self.pool, chat_id, ("not_sent",))
+        await self._update(chat_id, state="needs_ops", draft_date=None, draft_slot=None,
+                           ops_label="Closed politely", **NO_DRAFT)
+        await add_event(self.pool, chat_id, "needs_ops", "closed politely")
+        return await self._say(chat_id, "close")
 
     async def _hand_over(self, chat_id) -> str:
-        await writes.retire(self.pool, chat_id, ("not_sent",))
+        await writes.retire(self.pool, chat_id, ("not_sent",), ("reattempt", "rto"))
+        if self._fix_without_booking(await self._latest_decision(chat_id)):
+            await self._update(chat_id, ops_label="Fixed, needs a slot")
         await self._update(chat_id, state="needs_ops")
         await add_event(self.pool, chat_id, "needs_ops")
         return await self._say(chat_id, "needs_ops")
 
+    async def _waiting_for_team(self, chat_id) -> str:
+        latest = await self._latest_decision(chat_id)
+        if any(w["status"] in ("rejected", "mismatch") for w in latest):
+            return await self._report(chat_id, latest)
+        return await self._say(chat_id, "needs_ops")
+
+    async def _take_notice(self, chat_id) -> str | None:
+        """The "it could not be saved" message, if the customer is still owed it. Only once."""
+        chat = await self._chat(chat_id)
+        if not chat["fix_notice"] or chat["opted_out_at"]:
+            return None
+        await self._update(chat_id, fix_notice=None)
+        return await self._say(chat_id, "fix_refused", what=FIX_NAMES[chat["fix_notice"]])
+
     # ---------- background work ----------
 
     async def finish_due_writes(self) -> None:
+        await self._finish_stops()
         rows = await self.pool.fetch(
             "SELECT id, conversation_id FROM tms_writes WHERE status = ANY($1::text[]) "
             "AND next_try_at <= now() ORDER BY next_try_at, id LIMIT 20", list(writes.UNFINISHED))
         await asyncio.gather(*(self._finish(row["id"], row["conversation_id"]) for row in rows))
+
+    async def _finish_stops(self) -> None:
+        """A STOP cut short by a restart: save its opt-out, which this round then sends."""
+        for row in await self.pool.fetch("SELECT id FROM conversations WHERE stop_pending"):
+            chat_id = row["id"]
+            if chat_id in self._opting_out:
+                continue
+            try:
+                async with self._locks[chat_id]:
+                    if (await self._chat(chat_id))["stop_pending"]:
+                        await self._save_opt_out(chat_id, await self._client(chat_id))
+            except Exception as error:
+                log.error("opt-out of chat %s not saved: %s", chat_id, type(error).__name__)
 
     async def _finish(self, write_id: int, chat_id) -> None:
         try:
@@ -244,7 +566,13 @@ class Chats:
                 client = await self._client(chat_id) if due else None
                 if client:
                     await writes.send(self.pool, client, write_id, now=self.now(),
-                                      retry_base=self.retry_base, resumed=True)
+                                      retry_base=self.retry_base, resumed=True,
+                                      stopped=lambda: chat_id in self._stopped)
+                    # Eval chats hear it in their next reply; live chats are told now.
+                    if not (await self._chat(chat_id))["is_eval"]:
+                        notice = await self._take_notice(chat_id)
+                        if notice:
+                            await self._record(chat_id, "agent", notice)
         except Exception as error:  # one bad write must not stop the others
             log.error("write %s not finished: %s", write_id, type(error).__name__)
 
@@ -274,10 +602,12 @@ class Chats:
         await self.pool.execute(f"UPDATE conversations SET {sets} WHERE id = $1",
                                 chat_id, *columns.values())
 
-    async def _latest_write(self, chat_id):
-        return await self.pool.fetchrow(
-            "SELECT * FROM tms_writes WHERE conversation_id = $1 "
-            "ORDER BY decision_number DESC LIMIT 1", chat_id)
+    async def _latest_decision(self, chat_id) -> list:
+        """The writes of the newest confirmed decision, in the order they are sent."""
+        return await self.pool.fetch(
+            "SELECT * FROM tms_writes WHERE conversation_id = $1 AND decision_number = "
+            "(SELECT max(decision_number) FROM tms_writes WHERE conversation_id = $1) "
+            "ORDER BY id", chat_id)
 
     @staticmethod
     def _choice(write) -> tuple[date, str]:

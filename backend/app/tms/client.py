@@ -80,6 +80,8 @@ class TMSClient:
         self.total_timeout = total_timeout if total_timeout is not None else total_timeout_from_env()
         self.attempt_timeout = attempt_timeout
         self.backoff = backoff
+        # Asked before every write attempt: True means stop sending (the customer said STOP).
+        self.give_up: Callable[[], bool] | None = None
 
     async def aclose(self) -> None:
         if self._owns_http:
@@ -111,6 +113,8 @@ class TMSClient:
                 break
             remaining = deadline - loop.time()
             if remaining <= 0:
+                break
+            if method == "POST" and self.give_up and self.give_up():
                 break
 
             exchange.tries += 1

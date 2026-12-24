@@ -18,11 +18,18 @@ class Reading:
     rejected_slots: frozenset = frozenset()
     yes: bool = False             # agreement, and nothing else apart from a day or slot
     no: bool = False
+    action: str | None = None     # address_update, prepaid or rto
+    wants: bool = False           # "I want it"
+    address_ok: bool = False      # "the address is correct"
+    abusive: bool = False         # separate from the request: an angry customer still gets help
+    discount: bool = False        # asks for a discount or a refund
+    off_topic: bool = False
 
     @property
     def understood(self) -> bool:
         return bool(self.day or self.far_day or self.slot or self.rejected_days
-                    or self.rejected_slots or self.yes or self.no)
+                    or self.rejected_slots or self.yes or self.no or self.action
+                    or self.wants or self.address_ok)
 
 
 class Reader(Protocol):
@@ -50,7 +57,7 @@ DAY_NUMBER = re.compile(
 
 YES_WORDS = {"yes", "yeah", "yep", "ya", "ok", "okay", "sure", "confirm", "confirmed",
              "correct", "right"}
-YES_PHRASES = ("go ahead", "that works", "sounds good", "book it", "do it")
+YES_PHRASES = ("go ahead", "that works", "sounds good", "book it", "do it", "just send it")
 # Words that add nothing to a yes. Anything not listed ("but", "not", "stop") means it is not one.
 FILLERS = {"please", "pls", "plz", "thanks", "thank", "you", "it", "that", "is", "that's",
            "thats", "it's", "fine", "good", "great", "perfect", "and", "then", "so", "book",
@@ -58,9 +65,41 @@ FILLERS = {"please", "pls", "plz", "thanks", "thank", "you", "it", "that", "is",
 NO_WORDS = {"no", "nope", "nah", "cancel", "wrong", "incorrect"}
 
 
+ABUSE = re.compile(
+    r"(?:\b(?:u|you)(?:\s+(?:guys|people|all))?\s+(?:r|are)\s+(?:a\s+|such\s+)?)?"
+    r"\b(?:stop wasting my time|wasting my time|waste of time|useless|idiots?|stupid|bakwas|"
+    r"bloody|frauds?|scam(?:mers)?|cheats?|cheaters|pathetic|worst|nonsense|rubbish|garbage|joke|"
+    r"shut up|wtf|damn|fuck\w*)\b(?:\s+(?:people|service|company|guys|fellows))?")
+NEGATION = r"(?<!not )(?<!don't )(?<!dont )(?<!can't )(?<!cant )(?<!cannot )(?<!won't )(?<!never )"
+PREPAID = re.compile(
+    NEGATION + r"\b(?:pay(?:ing)?\s+(?:it\s+)?(?:online|now)|online payment|pre-?paid|"
+    r"(?:pay\w*\s+)?(?:by|via|with|through)\s+(?:upi|card)|payment link)\b")
+RTO = re.compile(
+    NEGATION + r"\b(?:return (?:it|this|the order|the parcel|my order)|send (?:it|this) back|"
+    r"cancel (?:it|this|the order|my order|the delivery)|not interested|never ordered|"
+    r"no longer (?:want|need)|return(?=\s*(?:please|pls)?\s*[.!]*$))\b"
+    r"|\b(?:don'?t|dont|do not) (?:want|need) (?:it|this|that|the order|the parcel)\b"
+    r"(?!\s+(?:today|tomorrow|tmrw|now|in the|on ))")
+ADDRESS = re.compile(
+    r"\b(?:change|update|correct|wrong|new|different)\b.{0,20}\baddress\b"
+    r"|\baddress\b.{0,20}\b(?:wrong|changed|change|update)\b|\bshifted\b")
+ADDRESS_OK = re.compile(r"\baddress\b(?:\s+is)?\s+(?:correct|right|fine|the same|same|ok)\b")
+WANTS = re.compile(NEGATION + r"\b(?:(?:i )?(?:still )?want (?:it|this|the order)|keep it)\b")
+DISCOUNT = re.compile(r"\b(?:discount|refund|cash ?back|money back|coupon|waive|offer|compensation)\b")
+OFF_TOPIC = re.compile(r"\b(?:cricket|football|match|score|weather|movie|song|election|news|"
+                       r"recommend|which (?:phone|mobile)|politics)\b")
+
+
 class EnglishRules:
     async def read(self, text: str, today: date) -> Reading:
         text = text.lower().replace("’", "'")
+        address_ok = bool(ADDRESS_OK.search(text))
+        action = ("rto" if RTO.search(text) else "prepaid" if PREPAID.search(text)
+                  else "address_update" if ADDRESS.search(text) and not address_ok else None)
+        extra = dict(action=action, address_ok=address_ok, wants=bool(WANTS.search(text)),
+                     abusive=bool(ABUSE.search(text)), discount=bool(DISCOUNT.search(text)),
+                     off_topic=bool(OFF_TOPIC.search(text)))
+        text = ABUSE.sub(" ", text)  # "u guys r a joke, just send it" is still a yes
 
         rejected_days, rejected_slots = set(), set()
         for word in REJECTED.findall(text):
@@ -94,7 +133,9 @@ class EnglishRules:
         slot = next((SLOT_WORDS[w] for w in re.findall(r"[a-z]+", text) if w in SLOT_WORDS), None)
 
         words = re.findall(r"[a-z']+", text)
-        rest = text  # the yes check looks at what is left after days and slots
+        rest = text  # the yes check looks at what is left after days, slots and the request
+        for said in (RTO, PREPAID, ADDRESS_OK, WANTS):  # "yes, return it" is a yes
+            rest = said.sub(" ", rest)
         for phrase in YES_PHRASES:
             rest = rest.replace(phrase, " yes ")
         rest = day_and_slot.sub(" ", rest)
@@ -105,7 +146,7 @@ class EnglishRules:
                and all(w in YES_WORDS | FILLERS for w in rest_words))
         no = not yes and any(w in NO_WORDS for w in words)
         return Reading(day, far_day, slot, frozenset(rejected_days), frozenset(rejected_slots),
-                       yes, no)
+                       yes, no, **extra)
 
     @staticmethod
     def _day(word: str, today: date) -> date:

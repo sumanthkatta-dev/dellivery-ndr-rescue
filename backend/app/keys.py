@@ -26,3 +26,10 @@ class KeyBox:
     def fingerprint(self, api_key: str) -> str:
         """The same key always gives the same text, so we can find its chats."""
         return hmac.new(self._secret, b"tms-key:" + api_key.encode(), hashlib.sha256).hexdigest()
+
+    def phone_hash(self, phone: str | None) -> str | None:
+        """Matches the same phone across orders without storing the number."""
+        digits = "".join(c for c in phone or "" if c.isdigit())[-10:]
+        if len(digits) < 10:
+            return None
+        return hmac.new(self._secret, b"phone:" + digits.encode(), hashlib.sha256).hexdigest()

@@ -158,7 +158,7 @@ def test_natural_yes_books(answer):
 
 
 @pytest.mark.parametrize("answer", [
-    "yes but evening", "yes evening", "yes stop messaging me", "yes?", "that's not right",
+    "yes but evening", "yes evening", "yes?", "that's not right",
     "yes friday", "yes, friday 24th", "yes tomorrow friday"])
 def test_not_really_a_yes_books_nothing(answer):
     fake = FakeTMS()
