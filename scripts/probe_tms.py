@@ -320,7 +320,21 @@ def rto(tms):
     read(tms, awb, "rto-after")
 
 
-STAGES = {"explore": explore, "replace": replace, "same-key": same_key, "side-effects": side_effects,
+def sunday(tms):
+    """Is a Sunday refused when it is inside the date range? The Saturday before is the control."""
+    target = datetime.fromisoformat(next_sunday()).date()
+    ahead = (target - datetime.now(IST).date()).days
+    if ahead > 3:
+        raise SystemExit(f"Sunday is {ahead} days ahead: run this on a Thursday, Friday or Saturday")
+    for label, date in (("sat-control", (target - timedelta(days=1)).isoformat()),
+                        ("sunday", target.isoformat())):
+        awb = new_ndr(tms)
+        read(tms, awb, f"{label}-before")
+        write(tms, awb, "reattempt", {"date": date, "slot": "morning", "note": "probe"}, label)
+        read(tms, awb, f"{label}-after")
+
+
+STAGES = {"sunday": sunday, "explore": explore, "replace": replace, "same-key": same_key, "side-effects": side_effects,
           "limits": limits, "opt-out": opt_out, "shapes": shapes,
           "old-key": old_key_again, "rto": rto}
 

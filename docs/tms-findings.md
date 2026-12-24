@@ -50,7 +50,7 @@ Tested on 22 Dec 2026, 23:09 to 23:16 IST, with `scripts/probe_tms.py`. Each tes
 
 The shipment was unchanged after each 422.
 
-- **Unknown: the Sunday rule.** 27 Dec was also outside the date range. The API page says Sunday is not allowed. Retest on Thursday 24 Dec, when Sunday is 3 days ahead.
+- **Sunday:** this run did not prove the rule, because 27 Dec was also outside the date range. Settled by the retest in section 10.
 - **Design:** check `serviceable`, not `valid`. `valid` was true even for 000000.
 
 ## 6. Writes after opt-out
@@ -110,3 +110,16 @@ Run on 22 Dec 2026 at 23:26 IST, once, on a fresh `CUSTOMER_REFUSED` NDR that ha
 - **Read afterwards:** the same. The timeline gained `RTO_CONFIRMED` (its detail is the reason sent) and the NDR became `closed`.
 - **Design:** an RTO is saved if the shipment's `status` is `RTO_CONFIRMED`.
 - **Unknown:** whether a re-attempt is still accepted after an RTO.
+
+## 10. Sunday, inside the date range
+
+Run on Thursday 24 Dec 2026 at about 16:35 IST with `python scripts/probe_tms.py sunday`. One fresh NDR for each row.
+
+| Sent | Got | Read afterwards |
+|---|---|---|
+| Re-attempt Sat 26 Dec (control) | 200, scheduled | `next_attempt` = 26 Dec morning, NDR `closed` |
+| Re-attempt Sun 27 Dec (3 days ahead) | 422 `SUNDAY`, "No deliveries on Sunday" | Unchanged: `next_attempt` null, NDR `open` |
+
+- **Proven:** the TMS refuses a Sunday that is inside the date range, with its own error code.
+- **Design:** keep refusing Sunday in our own code, so the customer is offered another day before anything is sent.
+- Two reads returned HTTP 500 during the run and succeeded on retry.
