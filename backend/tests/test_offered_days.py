@@ -51,7 +51,7 @@ def test_a_slot_that_closes_while_we_wait():
 @pytest.mark.parametrize("language, joined", [
     ("en", "house or flat number, landmark and 6-digit pincode"),
     ("hi", "घर या फ्लैट नंबर, लैंडमार्क और 6 अंकों का पिनकोड"),
-    ("ta", "வீடு அல்லது ஃபிளாட் எண், அடையாளக் குறி மற்றும் 6 இலக்க பின்கோடு"),
+    ("ta", "வீடு அல்லது ஃபிளாட் எண், லேண்ட்மார்க் மற்றும் 6 இலக்க பின்கோடு"),
     ("hinglish", "ghar ya flat number, landmark aur 6-digit pincode")])
 def test_missing_parts_end_with_and(language, joined):
     parts = ("house or flat number", "landmark", "6-digit pincode")
