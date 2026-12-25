@@ -19,12 +19,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
+from app.agent import questions  # noqa: E402
 from app.agent.reader import EnglishRules  # noqa: E402
 from app.agent.stop import is_opt_out  # noqa: E402
 from app.agent.understand import understand  # noqa: E402
 
 TODAY = date(2026, 12, 21)  # a Monday, so "day after tomorrow" is never a Sunday
 WRITES = ("reattempt", "address_update", "prepaid", "rto")  # these need a yes
+QUESTIONS_MATCHED = []  # (chat, topics) for every turn read as holding a question
 
 
 async def run_chat(reader, chat: dict) -> dict:
@@ -40,6 +42,9 @@ async def run_chat(reader, chat: dict) -> dict:
         if is_opt_out(text):
             out["action"] = "opt_out"
             break
+        topics, text = questions.find(text)
+        if topics:
+            QUESTIONS_MATCHED.append((chat["conversation_id"], topics))
         reading, found = await understand(reader, text, TODAY, collecting=collecting)
         confirming = out["action"] in WRITES
         if confirming:
@@ -121,6 +126,7 @@ async def main() -> None:
         if wrong:
             failures.append((chat, wrong))
 
+    print(f"QUESTIONS FOUND: {QUESTIONS_MATCHED}\n")
     print(f"FAILURES ({len(failures)})")
     for chat, wrong in failures:
         print(f"\n{chat['conversation_id']} [{chat['language']}] {chat['reason_code']}")

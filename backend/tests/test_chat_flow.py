@@ -68,7 +68,7 @@ def test_opening_for_each_reason(reason, words):
 def test_address_then_slot():
     fake = fake_for("ADDRESS_ISSUE")
     _, confirm, saved, slot_confirm, done = chat(fake, HOME, "yes", "tomorrow evening", "yes")
-    assert "12 Test Lane, Test Gate, 400050" in confirm
+    assert "12 Test Lane, near Test Gate, 400050" in confirm
     assert "updated" in saved and "day and slot" in saved     # asks for a slot in the same reply
     assert "Thu 24 Dec" in slot_confirm and "booked" in done
     assert actions(fake) == ["address", "reattempt"]

@@ -335,7 +335,7 @@ def test_sunday_and_far_days_are_refused(text):
         async with server(fake, now=THURSDAY) as web:
             chat = (await start(web))["conversation_id"]
             reply = await say(web, chat, text)
-            assert "Thu 24 Dec, Fri 25 Dec or Sat 26 Dec" in reply and "Sun" not in reply
+            assert "Thu 24 Dec, Fri 25 Dec or Sat 26 Dec" in reply and "Sun 27" not in reply
             await say(web, chat, "yes")
         assert fake.posts() == []
 
