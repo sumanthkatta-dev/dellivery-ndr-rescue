@@ -110,7 +110,11 @@ def words(text: str) -> list[str]:
 class LocalRules(EnglishRules):
     async def read(self, text: str, today: date) -> Reading:
         if detect(text) not in ("hinglish", "hi", "ta"):
-            return await super().read(text, today)
+            reading = await super().read(text, today)
+            # "actually agle hafte" has too few words to be told from English.
+            if not reading.day and NEXT_WEEK.search(text.lower()):
+                reading = replace(reading, far_day=True)
+            return reading
         said = " ".join(self._not_returns(words(text), today))
 
         discount = bool(DISCOUNT.search(said))

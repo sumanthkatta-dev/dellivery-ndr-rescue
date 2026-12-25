@@ -85,7 +85,7 @@ def test_no_to_the_offer_keeps_the_booking():
 
 @pytest.mark.parametrize("asked, reason", [
     ("make it sunday", "on Sundays"), ("today evening instead", "slots are over"),
-    ("31 dec", "3 days ahead")])
+    ("31 dec", "3 days ahead"), ("actually agle hafte", "3 days ahead")])
 def test_the_real_reason_is_given(asked, reason):
     async def scenario(web, fake, said, chat):
         await said("monday evening")
