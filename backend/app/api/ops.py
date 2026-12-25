@@ -25,7 +25,7 @@ from app.agent.chats import TEST_NAME
 from app.privacy.screen import hide_phones
 from app.tms.errors import TmsError
 
-from . import status
+from . import numbers, status
 
 SESSION_SECONDS = 12 * 3600
 NEWEST = 300
@@ -195,6 +195,16 @@ async def chats(request: Request, who: dict = Depends(session)) -> dict:
     return {"role": who["role"], "name": who["name"], "contact": dict(contact),
             "chats": [{**_summary(row, writes.get(row["id"], [])), "last_sender": row["last_sender"]}
                       for row in rows]}
+
+
+@router.get("/numbers")
+async def figures(request: Request, tests: bool = False, who: dict = Depends(session)) -> dict:
+    """Counts only, of the chats this login may see. The demo login's are its own key's."""
+    where, values = _scope(request, who["role"])
+    pool = request.app.state.chats.pool
+    contact = await pool.fetchrow(
+        _CONTACT + where.replace("c.tms_key_hash", "tms_key_hash"), *values)
+    return {**await numbers.figures(pool, where, values, tests), "contact": dict(contact)}
 
 
 async def _one(request: Request, chat_id: str, role: str):

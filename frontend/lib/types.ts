@@ -29,6 +29,31 @@ export type Contact = {
   skipped: number;
 };
 
+export type Numbers = {
+  include_tests: boolean;
+  contacted: number;
+  resolved: number;
+  open: number;
+  rescued: number;
+  needs_slot: number;
+  opted_out: number;
+  taken_over: number;
+  timed: number;
+  median_minutes: number | null;
+  ai_calls: number;
+  ai_cost_inr: number;
+  rupees_per_dollar: number;
+  rate_date: string;
+  reasons: {
+    reason: string;
+    contacted: number;
+    nobody_called: number;
+    nobody_came: number;
+    never_refused: number;
+  }[];
+  contact: Contact;
+};
+
 export type ChatList = { role: "ops" | "demo"; name: string; contact: Contact; chats: ChatRow[] };
 
 export type Understood = {

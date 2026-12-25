@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { usePoll } from "../lib/usePoll";
 import type { ChatDetail, ChatList as List } from "../lib/types";
@@ -34,6 +35,7 @@ export default function Console() {
       <header className="top">
         <h1>Dellivery NDR ops</h1>
         {list.data?.role === "demo" && <span className="muted">Demo login: sandbox chats only</span>}
+        <Link href="/numbers" className="nav">Numbers</Link>
         <button type="button" className="toggle" aria-pressed={phone} onClick={() => setPhone(!phone)}>
           {phone ? "Close test chat" : "Test chat"}
         </button>

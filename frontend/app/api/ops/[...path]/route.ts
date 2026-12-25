@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { BACKEND, COOKIE } from "../../../../lib/backend";
 
 // Passes requests through with the token from the cookie. Only the paths the console uses.
-const READS = /^chats(\/[0-9a-f-]{36})?$/;
+const READS = /^(numbers|chats(\/[0-9a-f-]{36})?)$/;
 const ACTIONS = /^(test-chats|chats\/[0-9a-f-]{36}\/(takeover|reply|return|done|customer))$/;
 
 type Context = { params: Promise<{ path: string[] }> };
@@ -22,7 +22,7 @@ async function pass(request: NextRequest, context: Context, allowed: RegExp) {
       headers["Content-Type"] = "application/json";
       body = (await request.text()) || undefined;
     }
-    const reply = await fetch(`${BACKEND}/api/ops/${path}`, {
+    const reply = await fetch(`${BACKEND}/api/ops/${path}${request.nextUrl.search}`, {
       method: request.method, headers, body, cache: "no-store",
     });
     return new NextResponse(await reply.text(), {

@@ -56,7 +56,7 @@ button { cursor: pointer; }
   background: var(--card);
   border-bottom: 1px solid var(--line);
 }
-.top .toggle { margin-left: auto; }
+.top .nav { margin-left: auto; color: var(--accent); }
 .banner { padding: 6px 16px; background: #fdf2da; color: #7a4d00; border-bottom: 1px solid #eed8a4; }
 .app > main { flex: 1; min-height: 0; display: grid; grid-template-columns: 340px minmax(0, 1fr); }
 
@@ -163,3 +163,13 @@ button:disabled { opacity: 0.5; cursor: default; }
   .with-phone .list, .with-phone .detail { display: none; }
   .phone { border-left: 0; }
 }
+
+.numbers { max-width: 900px; margin: 0 auto; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: grid; gap: 4px; align-content: start; }
+.card strong { font-size: 24px; }
+.card strong.few { font-size: 14px; color: var(--muted); }
+.scroll { overflow-x: auto; }
+.numbers table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); }
+.numbers th, .numbers td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: right; }
+.numbers th:first-child, .numbers td:first-child { text-align: left; }
