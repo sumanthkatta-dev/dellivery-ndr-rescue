@@ -337,13 +337,20 @@ def test_the_office_chat_never_books_saturday_without_the_ai(monkeypatch, gemini
 def test_a_question_code_does_not_know_is_tried_on_the_ai_first():
     fake, gemini = fake_for(), FakeGemini({"questions": ["why_failed"]})
     _, reply = talk(fake, gemini, "yeh sab kya chakkar hai?")
-    assert gemini.sent and "reach" in reply.lower() or "nahi" in reply.lower()
+    assert len(gemini.sent) == 1
+    assert reply == talk(fake_for(), FakeGemini(), "delivery kyun nahi hui?")[1]
 
 
-def test_an_unknown_question_during_an_address_goes_to_the_ai_but_the_address_never():
+def test_nothing_goes_to_the_ai_while_an_address_is_typed_even_a_question():
     fake, gemini = fake_for("ADDRESS_ISSUE"), FakeGemini({"questions": ["why_address"]})
-    talk(fake, gemini, "yeh sab kisliye?", "12 Test Lane")
-    assert len(gemini.sent) == 1 and "Test Lane" not in json.dumps(gemini.sent)
+    talk(fake, gemini, "yeh sab kisliye?")
+    assert gemini.sent == []
+
+
+@pytest.mark.parametrize("text", ["kal shaam, nahi toh parso subah", "tomorrow evening or friday morning"])
+def test_a_second_choice_is_not_shown_as_a_refused_day(text):
+    reply = chat(fake_for(), text)[-1]
+    assert "(not " not in reply and "nahi)" not in reply
 
 
 # ---------- failures ----------

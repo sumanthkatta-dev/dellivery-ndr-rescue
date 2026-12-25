@@ -46,8 +46,8 @@ async def understand(reader: Reader, text: str, today: date, *, collecting: bool
     if "rto" in not_these:  # "do not cancel it" is not a "no", which can mean return it
         reading = replace(reading, no=False)
     named = days_named(original, today)
-    if len(named) > 1:
+    if len(named) > 1 and not CHOICE.search(original):  # a second choice is not a refused day
         reading = replace(reading, other_days=named)
-        if len(named - reading.rejected_days) > 1 and not CHOICE.search(original):
+        if len(named - reading.rejected_days) > 1:
             reading = replace(reading, day=None, yes=False)  # ask, or let the AI say which
     return reading, found

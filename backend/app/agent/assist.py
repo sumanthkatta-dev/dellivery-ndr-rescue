@@ -86,8 +86,7 @@ async def assist(ai, text: str, reading: Reading, found: address.Found, topics: 
     """text: the whole message. question_text: what is left after questions were cut out.
     collecting: we are waiting for address parts, so nothing they type goes to the AI."""
     plain = Assisted(reading, topics)
-    # While an address is being typed nothing goes out, except a question code does not know.
-    if ai is None or (collecting and (found or not asks_something_unknown(question_text, topics))):
+    if ai is None or collecting:  # nothing goes out while an address is being typed
         return plain
     if found:  # the address stays here; only the words around it may go
         text = question_text = found.rest
