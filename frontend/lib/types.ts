@@ -7,11 +7,16 @@ export type ChatRow = {
   state: string;
   ops_label: string | null;
   last_message_at: string;
-  last_sender: "customer" | "agent" | null;
+  last_sender: "customer" | "agent" | "human" | null;
   attention: boolean;
+  owner: "agent" | "human";
+  taken_over_by: string | null;
+  is_test: boolean;
+  outcome: string;
+  why: string | null;
 };
 
-export type ChatList = { role: "ops" | "demo"; chats: ChatRow[] };
+export type ChatList = { role: "ops" | "demo"; name: string; chats: ChatRow[] };
 
 export type Understood = {
   day?: string;
@@ -25,10 +30,16 @@ export type Understood = {
 };
 
 export type ChatDetail = {
-  chat: Omit<ChatRow, "last_sender"> & { phone_last2: string | null };
+  server_time: string;
+  chat: Omit<ChatRow, "last_sender"> & {
+    phone_last2: string | null;
+    can_act: boolean;
+    opted_out: boolean;
+  };
   messages: {
     id: number;
-    sender: "customer" | "agent";
+    sender: "customer" | "agent" | "human";
+    author: string | null;
     text: string;
     english: string | null;
     understood: Understood | null;

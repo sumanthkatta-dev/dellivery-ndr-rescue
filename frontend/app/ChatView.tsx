@@ -3,10 +3,12 @@
 import { useEffect, useRef } from "react";
 import { ACTIONS, LANGUAGES, REASONS, STATES, WRITES, day, when, words } from "../lib/labels";
 import type { ChatDetail, Understood } from "../lib/types";
+import { Actions } from "./Actions";
 import { Badge } from "./ui";
 
 function Reading({ fields, by }: { fields: Understood | null; by: string | null }) {
   if (!by || !fields) return <p className="reading muted">Reading not recorded</p>;
+  if (by.startsWith("Not read")) return <p className="reading muted">{by}</p>;
   const items: [string, string][] = [];
   if (fields.day) items.push(["Day", day(fields.day)]);
   if (fields.slot) items.push(["Slot", fields.slot]);
@@ -26,7 +28,7 @@ function Reading({ fields, by }: { fields: Understood | null; by: string | null 
   );
 }
 
-export function ChatView({ detail }: { detail: ChatDetail }) {
+export function ChatView({ detail, onChange }: { detail: ChatDetail; onChange: () => void }) {
   const { chat, messages, events, writes, ai_calls } = detail;
   // At wide widths the message pane scrolls; on narrow screens the whole chat body does. So we
   // watch a marker after the last message instead of either one's scroll position.
@@ -49,12 +51,18 @@ export function ChatView({ detail }: { detail: ChatDetail }) {
         <span className="badges">
           <Badge tone={tone}>{state}</Badge>
           {chat.ops_label && <Badge tone="warn">{chat.ops_label}</Badge>}
+          {chat.is_test && <Badge tone="quiet">Test chat</Badge>}
+          <Badge tone={chat.owner === "human" ? "warn" : "quiet"}>
+            {chat.owner === "human" ? `With ${chat.taken_over_by}` : "With the agent"}
+          </Badge>
         </span>
         <p className="muted">
           {REASONS[chat.reason_code] ?? words(chat.reason_code)} · {chat.city ?? "City unknown"} ·{" "}
           {LANGUAGES[chat.language ?? "en"]}
           {chat.phone_last2 && ` · Phone ••••••••${chat.phone_last2}`}
         </p>
+        <p className="outcome">{chat.outcome}</p>
+        {chat.why && <p className="why"><strong>Needs attention.</strong> {chat.why}</p>}
       </header>
 
       <div className="chat-body" ref={body}
@@ -67,7 +75,8 @@ export function ChatView({ detail }: { detail: ChatDetail }) {
           {messages.map((m) => (
             <div key={m.id} className={`message ${m.sender}`}>
               <span className="who muted">
-                {m.sender === "agent" ? "Agent" : "Customer"} · {when(m.created_at)}
+                {m.sender === "agent" ? "Agent" : m.sender === "human" ? m.author : "Customer"}
+                {" · "}{when(m.created_at)}
               </span>
               <p className="bubble" lang={m.sender === "agent" ? chat.language ?? "en" : undefined}>
                 {m.text}
@@ -128,6 +137,7 @@ export function ChatView({ detail }: { detail: ChatDetail }) {
           </section>
         </aside>
       </div>
+      <Actions detail={detail} onChange={onChange} />
     </div>
   );
 }

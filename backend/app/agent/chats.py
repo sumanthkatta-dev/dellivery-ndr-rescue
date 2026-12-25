@@ -80,6 +80,7 @@ class Chats:
         self._locks: defaultdict[uuid.UUID, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._stopped: set[uuid.UUID] = set()  # said STOP: a write in flight must not retry
         self._opting_out: set[uuid.UUID] = set()  # a STOP message is being handled right now
+        self._human: set[uuid.UUID] = set()  # a person took over: a waiting write must not leave
         # Per chat: {reply part: the same in English}, until the reply is stored.
         self._english: defaultdict[uuid.UUID, dict] = defaultdict(dict)
 
@@ -121,7 +122,7 @@ class Chats:
 
         async with self._locks[chat_id]:
             chat = await self._chat(chat_id)
-            if chat["opted_out_at"]:
+            if chat["opted_out_at"] or chat["owner"] == "human":  # a person has it: say nothing
                 return chat_id, []
             if not chat["is_eval"] and await self.pool.fetchval(
                     "SELECT 1 FROM opt_outs WHERE phone_hash = $1", chat["phone_hash"]):
@@ -158,6 +159,11 @@ class Chats:
             await self._follow_language(chat_id, text)
             if chat["opted_out_at"]:
                 return []
+            # What a person wrote since the customer's last message goes out with this reply.
+            waiting = await self._from_people(chat_id, message_id)
+            if (await self._chat(chat_id))["owner"] == "human":
+                await self._note(message_id, {}, "Not read: a person is handling this chat")
+                return waiting
             notice = await self._take_notice(chat_id)
             try:
                 reply = await self._reply(await self._chat(chat_id), text, message_id)
@@ -169,8 +175,26 @@ class Chats:
                 reply = notice or await self._waiting_for_team(chat_id)
             elif notice:
                 reply = f"{notice} {reply}"
-            await self._record(chat_id, "agent", reply)
-            return [reply]
+            # Stored only if a person has not taken the chat while we were working.
+            if await self._record(chat_id, "agent", reply, if_agent=True) is None:
+                return waiting
+            return [*waiting, reply]
+
+    async def _from_people(self, chat_id, before: int) -> list[str]:
+        rows = await self.pool.fetch(
+            "SELECT text FROM messages WHERE conversation_id = $1 AND sender = 'human' "
+            "AND id < $2 AND id > COALESCE((SELECT max(id) FROM messages WHERE "
+            "conversation_id = $1 AND sender = 'customer' AND id < $2), 0) ORDER BY id",
+            chat_id, before)
+        return [row["text"] for row in rows]
+
+    async def _clear_draft(self, chat_id) -> None:
+        await self._update(chat_id, draft_date=None, draft_slot=None, **NO_DRAFT)
+        await self.pool.execute(
+            "UPDATE conversations SET state = 'collecting_details' WHERE id = $1 "
+            "AND state IN ('confirming', 'writing') AND NOT EXISTS (SELECT 1 FROM tms_writes "
+            "WHERE conversation_id = $1 AND status = ANY($2::text[]))",
+            chat_id, list(writes.UNFINISHED))
 
     async def _received(self, chat_id, text: str) -> int:
         message_id = await self._record(chat_id, "customer", text)
@@ -778,7 +802,8 @@ class Chats:
             return ""  # opted out meanwhile; message() drops the reply
         await self._update(chat_id, **NO_DRAFT)
         await writes.send_all(self.pool, client, ids, now=now, retry_base=self.retry_base,
-                              stopped=lambda: chat_id in self._stopped)
+                              stopped=lambda: chat_id in self._stopped,
+                              held=lambda: chat_id in self._human)
         done = await self._latest_decision(chat_id)
         if not all(w["status"] == "confirmed" for w in done):
             return await self._report(chat_id, done)
@@ -962,9 +987,11 @@ class Chats:
                 if client:
                     await writes.send(self.pool, client, write_id, now=self.now(),
                                       retry_base=self.retry_base, resumed=True,
-                                      stopped=lambda: chat_id in self._stopped)
+                                      stopped=lambda: chat_id in self._stopped,
+                                      held=lambda: chat_id in self._human)
                     # Eval chats hear it in their next reply; live chats are told now.
-                    if not (await self._chat(chat_id))["is_eval"]:
+                    chat = await self._chat(chat_id)
+                    if not chat["is_eval"] and chat["owner"] == "agent":
                         notice = await self._take_notice(chat_id)
                         if notice:
                             await self._record(chat_id, "agent", notice)
@@ -1022,7 +1049,8 @@ class Chats:
             self._english[chat_id][said] = english
         return said
 
-    async def _record(self, chat_id, sender: str, text: str) -> int:
+    async def _record(self, chat_id, sender: str, text: str, *, if_agent: bool = False) -> int | None:
+        """if_agent: store it only while the agent owns the chat; None if a person took it."""
         english = None
         if sender == "agent":
             parts = self._english.pop(chat_id, {})
@@ -1032,8 +1060,10 @@ class Chats:
                 translated = translated.replace(said, parts[said])
             english = translated if translated != text else None
         return await self.pool.fetchval(
-            "INSERT INTO messages (conversation_id, sender, text, english) VALUES ($1, $2, $3, $4) "
-            "RETURNING id", chat_id, sender, text, english)
+            "WITH chat AS (SELECT id FROM conversations WHERE id = $1 "
+            "AND (NOT $5 OR owner = 'agent') FOR UPDATE) "
+            "INSERT INTO messages (conversation_id, sender, text, english) "
+            "SELECT id, $2, $3, $4 FROM chat RETURNING id", chat_id, sender, text, english, if_agent)
 
     async def _note(self, message_id: int, fields: dict, read_by: str) -> None:
         await self.pool.execute("UPDATE messages SET understood = $2, read_by = $3 WHERE id = $1",

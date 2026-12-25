@@ -43,4 +43,4 @@ if __name__ == "__main__":
     os.environ.setdefault("DEMO_PASSWORD", DEMO_PASSWORD)
     asyncio.run(make_database())
     sys.path.insert(0, str(ROOT / "backend"))
-    uvicorn.run("app.main:app", host="127.0.0.1", port=8000)
+    uvicorn.run("app.main:app", host="127.0.0.1", port=int(os.getenv("LOCAL_PORT") or 8000))

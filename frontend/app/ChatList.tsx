@@ -77,11 +77,13 @@ export function ChatList({ chats, selected, onSelect }: {
                 <span className="badges">
                   <Badge tone={tone}>{state}</Badge>
                   {c.ops_label && <Badge tone="warn">{c.ops_label}</Badge>}
-                  {c.attention && c.state !== "needs_ops" && !c.ops_label
-                    && <Badge tone="bad">Check a TMS write</Badge>}
+                  {c.attention && c.state !== "needs_ops" && <Badge tone="bad">Needs attention</Badge>}
+                  {c.is_test && <Badge tone="quiet">Test</Badge>}
                   <span className="muted">
+                    {c.owner === "human" ? `With ${c.taken_over_by} · ` : ""}
                     {c.last_sender === "customer" ? "Customer wrote last"
-                      : c.last_sender ? "Agent wrote last" : "No messages"}
+                      : c.last_sender === "human" ? "A person wrote last"
+                        : c.last_sender ? "Agent wrote last" : "No messages"}
                   </span>
                 </span>
               </button>

@@ -319,11 +319,13 @@ class TMSClient:
                               background=background, timeout=timeout)
 
     async def create_sandbox_ndr(self, *, reason_code: str, language: str, customer_name: str,
-                                 idempotency_key: str, background: bool = False,
-                                 timeout: float | None = None) -> Ndr:
+                                 idempotency_key: str, city: str | None = None,
+                                 background: bool = False, timeout: float | None = None) -> Ndr:
         if not idempotency_key:
             raise ValueError("an Idempotency-Key is required for every write")
         body = {"reason_code": reason_code, "language": language, "customer_name": customer_name}
+        if city:
+            body["city"] = city
         response = await self._post_once("/v1/sandbox/ndr", body, key=idempotency_key,
                                          background=background, timeout=timeout)
         return _parse(Ndr, response)

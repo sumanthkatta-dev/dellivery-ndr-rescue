@@ -40,7 +40,7 @@ def idempotency_key(conversation_id, awb: str, action: str, payload: dict, decis
 
 
 class Blocked(Exception):
-    """The customer has opted out: nothing but the opt-out may be saved."""
+    """Opted out, or a person has the chat: nothing but an opt-out may be saved."""
 
 
 async def save(pool, conversation_id, changes: list[tuple[str, dict]]) -> list[int]:
@@ -52,9 +52,9 @@ async def save(pool, conversation_id, changes: list[tuple[str, dict]]) -> list[i
     actions = [action for action, _ in changes]
     state = "opted_out" if "opt_out" in actions else "writing"
     async with pool.acquire() as db, db.transaction():
-        opted_out = await db.fetchval(
-            "SELECT opted_out_at FROM conversations WHERE id = $1 FOR UPDATE", conversation_id)
-        if opted_out and actions != ["opt_out"]:
+        held = await db.fetchrow(
+            "SELECT opted_out_at, owner FROM conversations WHERE id = $1 FOR UPDATE", conversation_id)
+        if (held["opted_out_at"] or held["owner"] == "human") and actions != ["opt_out"]:
             raise Blocked
         chat = await db.fetchrow(
             "UPDATE conversations SET decision_number = decision_number + 1, state = $2, "
@@ -156,15 +156,18 @@ async def _call(client: TMSClient, awb: str, action: str, payload: dict, **optio
 
 async def send(pool, client: TMSClient, write_id: int, *, now: datetime,
                retry_base: float, resumed: bool = False, timeout: float | None = None,
-               stopped: Callable[[], bool] | None = None) -> str:
+               stopped: Callable[[], bool] | None = None,
+               held: Callable[[], bool] | None = None) -> str:
     """Sends (or resends) one unfinished write and records what happened. Returns the status.
 
     resumed: the worker is finishing it, so a 409 or 422 is not believed without a read.
     """
     write = await pool.fetchrow(
-        "SELECT w.*, c.awb, c.opted_out_at FROM tms_writes w JOIN conversations c ON c.id = w.conversation_id "
+        "SELECT w.*, c.awb, c.opted_out_at, c.owner FROM tms_writes w JOIN conversations c ON c.id = w.conversation_id "
         "WHERE w.id = $1", write_id)
     before, action = write["status"], write["action"]
+    # A 'pending' row found by a later call may have been sent just before a crash.
+    maybe_sent = before == "unknown" or (before == "pending" and write["tries"] > 0)
     if before not in UNFINISHED:
         return before
     if write["opted_out_at"] and action != "opt_out":  # STOP came in: send nothing else
@@ -173,6 +176,9 @@ async def send(pool, client: TMSClient, write_id: int, *, now: datetime,
                                "WHERE id = $1", write_id)
             return "superseded"
         return before  # it may have arrived: the opt-out handler checks, without resending
+    if write["owner"] == "human" and action != "opt_out" and not maybe_sent:
+        await retire(pool, write["conversation_id"], ("not_sent",), (action,))
+        return "superseded"  # a person took over before it left
 
     if action == "reattempt" and await pool.fetchval(
             "SELECT 1 FROM tms_writes WHERE conversation_id = $1 AND action = ANY($3::text[]) "
@@ -182,10 +188,11 @@ async def send(pool, client: TMSClient, write_id: int, *, now: datetime,
                            "WHERE id = $1", write_id, retry_base)
         return before  # not its turn yet
 
-    client.give_up = None if action == "opt_out" else stopped  # checked before every retry
+    # A takeover stops anything that has not reached the TMS, retries too. What may be there is
+    # finished with the same key.
+    client.give_up = None if action == "opt_out" else (  # checked before every attempt
+        lambda: bool(stopped and stopped()) or bool(not maybe_sent and held and held()))
     payload = json.loads(write["payload"])
-    # A 'pending' row found by a later call may have been sent just before a crash.
-    maybe_sent = before == "unknown" or (before == "pending" and write["tries"] > 0)
     # Marked and counted BEFORE sending, so a crash from here on leaves a row we treat with care.
     await pool.execute("UPDATE tms_writes SET status = 'pending', tries = tries + 1, "
                        "updated_at = now() WHERE id = $1", write_id)
@@ -285,7 +292,8 @@ async def _move_chat(db, conversation_id, write_id: int, booked_in_tms: bool) ->
 
 async def send_all(pool, client: TMSClient, write_ids: list[int], *, now: datetime,
                    retry_base: float,
-                   stopped: Callable[[], bool] | None = None) -> list[str]:
+                   stopped: Callable[[], bool] | None = None,
+                   held: Callable[[], bool] | None = None) -> list[str]:
     """Sends one decision's writes in order, sharing one time limit. The worker does the rest."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + client.total_timeout
@@ -294,5 +302,5 @@ async def send_all(pool, client: TMSClient, write_ids: list[int], *, now: dateti
         if (remaining := deadline - loop.time()) <= 0:
             break
         statuses.append(await send(pool, client, write_id, now=now, retry_base=retry_base,
-                                   timeout=remaining, stopped=stopped))
+                                   timeout=remaining, stopped=stopped, held=held))
     return statuses

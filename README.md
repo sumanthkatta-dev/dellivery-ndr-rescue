@@ -3,10 +3,12 @@ Multilingual AI agent and ops console to rescue failed COD deliveries (NDR) for 
 
 ## Ops console
 
-A read-only view of the chats: what each customer wrote, what we understood, what was written
-to the delivery system, and what the AI cost.
+The chats: what each customer wrote, what we understood, what was written to the delivery system,
+and what the AI cost. A person can take a chat over, reply, hand it back and mark its problem as
+done. **Test chat** creates a sandbox order and lets you play the customer beside the ops view.
 
-**Demo login:** name "sumanth" (or any name), password `demo123`. It shows only chats made with our own sandbox key.
+**Demo login:** name "sumanth" (or any name), password `demo123`. It shows only chats made with our own sandbox key, and can act only on test chats (5 per login, 30 a
+day in total).
 
 ### Run it on your computer
 

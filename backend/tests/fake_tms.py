@@ -65,6 +65,12 @@ class FakeTMS:
         if method == "GET":
             return self._get(request)
 
+        if path == "/v1/sandbox/ndr":  # always the one order this fake holds
+            return httpx.Response(201, json={
+                "ndr_id": "N1", "awb": AWB, "reason_code": body["reason_code"],
+                "address": {"city": body.get("city", "Mumbai")},
+                "customer": {"name": "T", "phone": self.phone,
+                             "preferred_language": body.get("language")}})
         action = path.rsplit("/", 1)[-1]
         if self.shipment["opted_out"] and key not in self.saved and action != "opt-out":
             return httpx.Response(409, json={"error": {"code": "OPTED_OUT", "message": "no"}})

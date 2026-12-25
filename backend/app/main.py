@@ -62,7 +62,8 @@ def create_app(*, database_url: str | None = None, secret: str | None = None,
         keys = KeyBox(secret)
         if console:
             app.state.ops = ops_api.OpsAuth(
-                secret, passwords, keys.fingerprint(demo_tms_key) if demo_tms_key else None)
+                secret, passwords, keys.fingerprint(demo_tms_key) if demo_tms_key else None,
+                demo_tms_key)
         pool = await db.connect(database_url)
         # One connection pool to the TMS for everyone; no read timeout here, the client has one.
         shared = http or httpx.AsyncClient(timeout=httpx.Timeout(None, connect=3.0, pool=3.0))

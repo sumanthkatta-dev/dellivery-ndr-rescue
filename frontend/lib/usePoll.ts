@@ -8,7 +8,7 @@ type Poll<T> = { data: T | null; error: string; loading: boolean };
  * Reads url every 3 seconds. The next read starts only after the last one ends, nothing is read
  * while the tab is hidden, and a failed read keeps the old data on screen.
  */
-export function usePoll<T>(url: string | null): Poll<T> {
+export function usePoll<T>(url: string | null, tick = 0): Poll<T> {
   const [state, setState] = useState<Poll<T> & { url: string | null }>(
     { url, data: null, error: "", loading: true });
 
@@ -44,7 +44,7 @@ export function usePoll<T>(url: string | null): Poll<T> {
       abort.abort();
       clearTimeout(timer);
     };
-  }, [url]);
+  }, [url, tick]); // a new tick reads at once, keeping what is on screen
 
   // Just after the url changes, the data held is for the old one: do not show it.
   return state.url === url ? state : { data: null, error: "", loading: true };

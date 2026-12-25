@@ -29,7 +29,7 @@ To see the console locally, follow README.md. Tests need Postgres: `docker compo
 ```text
 backend/app/tms/                              TMS client, rate limiter, saved writes
 backend/app/agent/                            dates, message reader, STOP check, replies, chat flow
-backend/app/api/                              eval endpoints
+backend/app/api/                              eval and ops console endpoints
 backend/app/worker/                           finishes unfinished writes
 backend/app/db/                               connection pool and SQL migrations
 backend/app/privacy/                          local address reader and masking for the AI
