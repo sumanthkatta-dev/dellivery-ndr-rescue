@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from app.agent import questions  # noqa: E402
-from app.agent.reader import EnglishRules  # noqa: E402
+from app.agent.local_reader import LocalRules  # noqa: E402
 from app.agent.stop import is_opt_out  # noqa: E402
 from app.agent.understand import understand  # noqa: E402
 
@@ -110,7 +110,7 @@ async def main() -> None:
 
     chats = [json.loads(line) for line in args.file.read_text(encoding="utf-8").splitlines()
              if line.strip()]
-    reader = EnglishRules()
+    reader = LocalRules()
     total, passed, actions, fields, address_total = Counter(), Counter(), Counter(), Counter(), Counter()
     failures = []
     for chat in chats:

@@ -75,7 +75,7 @@ TIME = re.compile(
     r"(?:\b(?P<word>after|before|by|at|around|between)\s+)?(?<![\d:/-])" + _HOUR.format("hour")
     + "(?:" + _SUFFIX.format("half") + r"|(?<=:\d\d)"
     # A bare number counts only after "after 6" and the like, at the end of a phrase.
-    + r"|(?(word)(?=\s*(?:$|[.,!?]|please\b|pls\b|is\b|works\b|only\b|(?:and|to|-)\s*\d))|(?!)))"
+    + r"|(?(word)(?=\s*(?:$|[.,!?]|please\b|pls\b|is\b|works\b|only\b|tomorrow\b|tmrw\b|today\b|(?:and|to|-)\s*\d))|(?!)))"
     + r"(?:\s*(?:and|to|-)\s*" + _HOUR.format("end") + _SUFFIX.format("end_half") + ")?")
 QUESTION = re.compile(r"^\W*(?:what|who|which|why|how|tell me|can you|do you|did|is|are|will)\b|\?")
 DELIVERY_WORDS = re.compile(

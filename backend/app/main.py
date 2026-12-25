@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from app import db
 from app.agent.chats import Chats
 from app.agent.dates import now_ist
-from app.agent.reader import EnglishRules
+from app.agent.local_reader import LocalRules
 from app.api import eval as eval_api
 from app.keys import KeyBox
 from app.tms.client import TMSClient
@@ -53,7 +53,7 @@ def create_app(*, database_url: str | None = None, secret: str | None = None,
         def make_client(api_key: str) -> TMSClient:
             return TMSClient(api_key, http=shared, limiter=limiter, **(tms_options or {}))
 
-        app.state.chats = Chats(pool, keys, EnglishRules(), make_client, now, retry_base)
+        app.state.chats = Chats(pool, keys, LocalRules(), make_client, now, retry_base)
         worker = asyncio.create_task(loop.run(app.state.chats, worker_seconds))
         try:
             yield

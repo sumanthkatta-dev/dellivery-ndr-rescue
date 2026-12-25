@@ -2,7 +2,8 @@
 
 The question is cut out and the rest of the message is read as usual, so
 "Why did it fail? Anyway, come tomorrow evening" is both a question and an answer.
-English for now; the other languages come with their replies.
+English first, then Hinglish, Hindi and Tamil. No \\b around Hindi or Tamil: Python does not count
+their vowel signs as letters.
 """
 
 import re
@@ -14,7 +15,8 @@ _PERSON = r"(?:(?:a|an|some)\s+)?(?:real\s+)?(?:person|human|someone|somebody|ag
 _NOT_A_HELPER = r"(?!\s+(?:else|to\s+(?:collect|receive|take|pick|accept)))"
 # A question we have no pattern for.
 ASKS = re.compile(r"^(?!\W*(?:hello|hi|hey|ok|okay|yes|no|sure|really)\W*$)"  # "hello?" is not one
-                  r"(?:.*\?\s*$|\W*(?:what|why|how|where|when|who|which)\b)", re.I | re.S)
+                  r"(?:.*\?\s*$|\W*(?:what|why|how|where|when|who|which|kya|kyu|kyun|kab|kahan|kaun|kitna)\b"
+                  r"|\W*(?:क्या|क्यों|कब|कहाँ|कौन|कितना|ஏன்|எப்போ|எங்கே|யார்))", re.I | re.S)
 
 _MONEY = r"(?:(?:my|the|a|any)\s+)?(?:money|amount|refund)(?:\s+back)?"  # not "payment link"
 # Asking whether money comes back. "Give me a refund" and any discount stay with the refusal.
@@ -61,7 +63,58 @@ PATTERNS = [  # tried in this order: "are you a real person" is not a request fo
                rf"|\bi\s+(?:want|need)\s+(?:to\s+(?:talk|speak|chat)\s+(?:to|with)\s+)?{_PERSON}\b{_NOT_A_HELPER}"
                rf"|\b(?:talk|speak|connect\s+me|transfer\s+me)\s+(?:to|with)\s+{_PERSON}\b"),
 ]
-QUESTIONS = [(topic, re.compile(rf"(?:{words})(?:\s*[?.!])*", re.I)) for topic, words in PATTERNS]
+# The same questions in Hinglish, Hindi and Tamil.
+_HI_ORDER = r"(?:parcel|order|saa?man|package)"
+_KYU = r"(?:kyu|kyun|kyon|kyo)"
+_BARE = r"^\W*(?:(?:par|lekin|पर|लेकिन)\s+)?{}(?:\s+(?:hua|हुआ))?(?=\W*$)"
+LOCAL = [
+    ("bot", r"\b(?:kya\s+)?(?:aap|tum)\s+(?:ek\s+)?(?:insaan|insan|aadmi|robot|bot|real|asli)"
+            r"(?:\s+(?:ho|hai|hain))?\b|\bkya\s+(?:ye|yeh)\s+(?:bot|robot)\s+hai\b"
+            r"|(?:क्या\s+)?(?:आप|तुम)\s+(?:एक\s+)?(?:इंसान|रोबोट|बॉट|असली\s+इंसान)(?:\s+(?:हो|हैं|है))?"
+            r"|(?:நீங்கள்|நீங்க)\s+(?:ஒரு\s+)?(?:மனிதரா|மனிதனா|மனுஷனா|ரோபோவா|பாட்டா|ஆளா)\S*"),
+    ("scam", r"\b(?:kya\s+)?(?:(?:ye|yeh)\s+)?(?:scam|fraud|fake|dhokha)\s+(?:hai(?:\s+kya)?|toh\s+nahi)\b"
+             r"|\bkya\s+(?:ye|yeh)\s+(?:scam|fraud|fake|asli)(?:\s+hai)?\b"
+             r"|(?:क्या\s+)?(?:यह|ये)\s+(?:कोई\s+)?(?:धोखा|फ्रॉड|स्कैम|फर्जी|असली)(?:\s+है)?"
+             r"|(?:இது\s+)?(?:மோசடியா|ஸ்கேமா|உண்மையா(?:னதா)?)"),
+    ("money_back", r"\b(?:(?:mera|meri)\s+)?(?:paisa|paise|refund)\s+(?:(?:wapas|wapis)\s+)?"
+                   r"(?:milega|milenge|kab\s+\S+|aayega)(?:\s+kya)?\b"
+                   r"|(?:मेरा\s+|मेरे\s+)?(?:पैसा|पैसे|रिफंड|रिफ़ंड)\s+(?:वापस\s+)?(?:मिलेगा|मिलेंगे|कब\s+\S+|आएगा)"
+                   r"|(?:பணம்|ரீஃபண்ட்)\s+(?:(?:திரும்ப|திருப்பி)\s+)?(?:கிடைக்குமா|வருமா|எப்போ\S*\s+\S+)"),
+    ("who", r"\b(?:aap|tum)\s+kaun(?:\s+(?:ho|hai|hain|bol\s+rahe(?:\s+ho|\s+hain)?))?\b"
+            r"|\bkaun\s+(?:bol|message\s+kar)\s+raha(?:\s+hai)?\b"
+            r"|(?:आप|तुम)\s+कौन(?:\s+(?:हो|हैं|बोल\s+रहे(?:\s+हो|\s+हैं)?))?|कौन\s+बोल\s+रहा(?:\s+है)?"
+            r"|(?:நீங்கள்|நீங்க)\s+(?:யார்|யாரு)\S*|(?:இது\s+)?யார்\s+(?:இது|பேசுறது)"),
+    ("why_address", rf"\b(?:address|pata)\s+{_KYU}\s+chahiye\b|\b{_KYU}\s+chahiye\s+(?:address|pata)\b"
+                    r"|पता\s+क्यों\s+चाहिए|क्यों\s+चाहिए\s+पता|முகவரி\s+(?:ஏன்|எதற்கு)(?:\s+\S+)?"),
+    ("why_failed", rf"\b(?:delivery|order|parcel)\s+{_KYU}\s+(?:nahi|nahin|fail)(?:\s+(?:hua|hui|aaya|aayi|mila|diya))?\b"
+                   rf"|\b{_KYU}\s+(?:nahi|nahin)\s+(?:aaya|aayi|hua|hui|mila|diya|pahuncha|deliver\s+hua)\b"
+                   r"|\bkya\s+hua(?:\s+tha)?(?=\W*$)|" + _BARE.format(_KYU) +
+                   r"|(?:डिलीवरी|ऑर्डर|पार्सल)\s+क्यों\s+नहीं(?:\s+(?:हुई|हुआ|आया|आई|मिला))?"
+                   r"|क्यों\s+नहीं\s+(?:हुई|हुआ|आया|आई|मिला|पहुँचा)|क्या\s+हुआ(?:\s+था)?(?=\W*$)|"
+                   + _BARE.format("क्यों") +
+                   r"|ஏன்\s+(?:(?:டெலிவரி|பார்சல்|ஆர்டர்)\s+)?(?:வரவில்லை|வரல\S*|ஆகவில்லை|ஆகல\S*)"
+                   r"|(?:டெலிவரி|பார்சல்|ஆர்டர்)\s+ஏன்(?:\s+\S+)?|என்ன\s+ஆச்சு|^\W*ஏன்(?=\W*$)"),
+    ("where", rf"\b(?:(?:mera|meri)\s+)?{_HI_ORDER}\s+(?:abhi\s+)?(?:kahan|kaha|kidhar)(?:\s+(?:hai|pahuncha))?\b"
+              rf"|\b(?:kahan|kidhar)\s+hai\s+(?:(?:mera|meri)\s+)?{_HI_ORDER}\b"
+              r"|(?:(?:मेरा|मेरी)\s+)?(?:पार्सल|ऑर्डर|सामान)\s+(?:अभी\s+)?कहाँ(?:\s+(?:है|पहुँचा))?"
+              r"|(?:(?:என்|என்னோட)\s+)?(?:பார்சல்|ஆர்டர்)\s+எங்(?:கே|க)\S*(?:\s+இருக்கு\S*)?"),
+    ("open_days", r"\b(?:kaunse|kaun\s*se|kis)\s+(?:din|time|slot)\s+(?:khule|available|milega|aa\s+sakte)(?:\s+(?:hai|hain|ho))?\b"
+                  r"|(?:कौन\s*से|किस)\s+(?:दिन|समय)\s+(?:खुले|उपलब्ध|आ\s+सकते)(?:\s+(?:हैं|हो))?"
+                  r"|எந்த\s+(?:நாள்|நேரம்)\S*\s+(?:வர\s+முடியும்|கிடைக்கும்|இருக்கு)\S*"),
+    ("when", rf"\b(?:(?:mera|meri)\s+)?(?:{_HI_ORDER}\s+)?kab\s+(?:tak\s+)?(?:aayega|aaega|aayegi|milega|milegi|doge|aaoge)\b"
+             r"|(?:(?:मेरा|मेरी)\s+)?(?:(?:पार्सल|ऑर्डर|सामान)\s+)?कब\s+(?:तक\s+)?(?:आएगा|आएगी|मिलेगा|मिलेगी|आओगे)"
+             r"|(?:(?:பார்சல்|ஆர்டர்)\s+)?எப்போ(?:து)?\s+(?:வரும்|கிடைக்கும்|வருவீங்க)\S*"),
+    ("amount", r"\bkitn[ae]\s+(?:(?:paisa|paise|rupaye|amount)(?:\s+(?:dena|deni|dene|bharna)(?:\s+(?:hai|hoga|padega))?)?"
+               r"|(?:dena|dene|pay\s+karna)(?:\s+(?:hai|hoga|padega))?)\b"
+               r"|कितन[ेा]\s+(?:(?:पैसे|पैसा|रुपये|रुपए)(?:\s+(?:देने|देना)(?:\s+(?:हैं|है|होगा|होंगे))?)?|(?:देना|देने)(?:\s+(?:है|हैं|होगा))?)"
+               r"|எவ்வளவு(?:\s+(?:பணம்|ரூபாய்|கட்ட|செலுத்த|கொடுக்க)\S*(?:\s*(?:வேண்டும்|வேணும்|கட்டணும்))?|(?=\W*$))"),
+    ("person", r"\b(?:(?:kisi|ek)\s+)?(?:insaan|insan|aadmi|person|agent|executive)\s+se\s+(?:baat\s+(?:kar\S*(?:\s+(?:hai|sakta\s+hoon|do))?)|baat)\b"
+               r"|\bbaat\s+kar(?:wao|ao|wa\s+do|a\s+do)\b"
+               r"|(?:(?:किसी|एक)\s+)?(?:इंसान|व्यक्ति|आदमी|एजेंट)\s+से\s+बात(?:\s+(?:कर\S*(?:\s+(?:है|दो|दीजिए|सकता\s+हूँ))?))?"
+               r"|(?:ஒருவரிடம்|ஆளிடம்|ஆள்\s*கிட்ட|மனிதரிடம்|ஏஜென்ட்\s*கிட்ட)\s+பேச\S*(?:\s+(?:வேண்டும்|வேணும்|முடியுமா))?"),
+]
+QUESTIONS = [(topic, re.compile(rf"(?:{words})(?:\s*[?.!।])*", re.I))
+             for topic, words in PATTERNS + LOCAL]
 
 
 def find(text: str) -> tuple[list[str], str]:
@@ -73,7 +126,7 @@ def find(text: str) -> tuple[list[str], str]:
     found = []
     for topic, pattern in QUESTIONS:
         match = pattern.search(text)
-        if match:
+        if match and topic not in (done for _, done in found):
             found.append((match.start(), topic))
             text = text[:match.start()] + " " * len(match[0]) + text[match.end():]
     if not found:

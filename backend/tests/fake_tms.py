@@ -33,6 +33,7 @@ class FakeTMS:
         self.retry_after = "0.2"
         self.reason = "CUSTOMER_NOT_REACHABLE"
         self.phone = "9000000000"
+        self.language = None
         self.other_orders = []  # (awb, phone) of more open orders, listed one to a page
         self.statuses = {}  # shipment status by awb, where it differs
 
@@ -92,7 +93,8 @@ class FakeTMS:
         if path == "/v1/ndr":  # like the sandbox, listed items have no "status"
             item = {"ndr_id": "N1", "awb": AWB, "reason_code": self.reason,
                     "address": {"line1": "old lane", "city": "Mumbai", "pincode": "400013"},
-                    "customer": {"name": "T", "phone": self.phone, "preferred_language": None}}
+                    "customer": {"name": "T", "phone": self.phone,
+                                 "preferred_language": self.language}}
             wanted = request.url.params.get("awb")
             if wanted:
                 item["status"] = "open"

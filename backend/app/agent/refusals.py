@@ -1,0 +1,58 @@
+"""Finds days the customer has ruled out, in any of our languages, before anything reads them.
+
+One clause at a time: "tomorrow is not possible, monday works" rules out tomorrow only. The
+day word is taken out, so no reader can offer it. When in doubt a day is dropped and we ask:
+one more question is better than a booking on the day they refused.
+"""
+
+import re
+from datetime import date
+
+from .local_reader import LocalRules
+
+# Words that start a new thought. "nahi toh" (otherwise) is deliberately not one.
+CLAUSES = re.compile(r"([,.!?;।\n]+|(?<!\S)(?:but|because|so|lekin|magar|लेकिन|मगर|ஆனா|ஆனால்)(?!\S))", re.I)
+# Said about a day, these mean "not then".
+NOT_THEN = set("""not won't wont can't cant cannot don't dont isn't unable impossible unavailable
+away busy travelling traveling outside no nahi nahin nhi nai mat bahar bahaar नहीं नही मत बाहर
+व्यस्त இல்ல இல்லை வேண்டாம் வேணாம் முடியாது மாட்டேன் வெளியூர் வெளியே""".split())
+TAMIL_NEGATIVE = re.compile(r"(?:ாதீ|ாதே|ாதிங்க|கூடாது|மாட்டோம்)")
+HARMLESS = re.compile(r"\b(?:no problem|no issues?|no worries|why not)\b|\bkoi (?:baat|dikkat) nahi\b"
+                      r"|कोई (?:बात|दिक्कत) नहीं|\bnot later than\b", re.I)
+LEADING_NO = re.compile(r"^\s*(?:(?:ji|जी)\s+)?(?:no|nope|nahi|nahin|nhi|नहीं|இல்ல|இல்லை)(?:\s+(?:ji|जी))?(?=\s+\S)", re.I)
+PAST = set("tha thi the था थी थे was were".split())
+# "nahi kal", "kal nahi": the "not" sits right against one of two days, so the reader can tell.
+_NOT = r"(?:not|no|nahi|nahin|nhi|mat|नहीं|मत|வேண்டாம்|வேணாம்|இல்ல|இல்லை)"
+DAY_AFTER = re.compile(r"\bday after (?:tomorrow|tmrw)\b", re.I)
+
+
+def ruled_out(text: str, today: date) -> tuple[str, frozenset]:
+    """(the text without the days they refused, those days)."""
+    reader, refused = LocalRules(), set()
+    pieces = CLAUSES.split(DAY_AFTER.sub("parso", text))
+    for index in range(0, len(pieces), 2):  # odd pieces are the separators
+        clause = LEADING_NO.sub(" ", HARMLESS.sub(" ", pieces[index]))
+        words = clause.split()
+        lowered = [word.lower().replace("’", "'") for word in words]
+        days = []  # (position, day)
+        for at in range(len(lowered)):
+            found = reader._time_word(lowered, at, today)
+            if found and found[0] == "day":
+                days.append((at, found[1]))
+        marked = [at for at, word in enumerate(lowered)
+                  if (word in NOT_THEN or TAMIL_NEGATIVE.search(word))
+                  and not (PAST & set(lowered[max(at - 1, 0):at] + lowered[at + 1:at + 2]))
+                  and lowered[at + 1:at + 2] not in (["toh"], ["to"], ["तो"])]
+        if not days or not marked:
+            continue
+        if len({day for _, day in days}) > 1 and any(
+                re.search(rf"(?<!\S){re.escape(lowered[at])}(?:\s+(?:ko|को))?\s+{_NOT}(?!\S)"
+                          rf"|(?<!\S)(?:not|no)\s+{re.escape(lowered[at])}(?!\S)", " ".join(lowered))
+                for at, _ in days):
+            continue  # two days and a clear "not" on one of them: the reader sorts it out
+        refused.update(day for _, day in days)
+        gone = {at for at, _ in days}
+        pieces[index] = " ".join(word for at, word in enumerate(words) if at not in gone)
+    if not refused:
+        return text, frozenset()
+    return "".join(pieces), frozenset(refused)
