@@ -22,7 +22,7 @@ from .dates import SUNDAY, open_days, open_slots
 from .reader import Reader, Reading
 from .stop import is_opt_out
 from .templates import (TEXTS, Address, Missing, OutOfWordings, PartDay, SlotNot, Summary,
-                        render)
+                        render_pair)
 from .understand import understand
 
 log = logging.getLogger(__name__)
@@ -41,6 +41,20 @@ FIX_NAMES = {"address_update": "new address", "prepaid": "switch to online payme
 SAVED = {"address_update": "address_saved", "prepaid": "prepaid_saved"}
 NO_DRAFT = {"draft_action": None, "draft_house": None, "draft_landmark": None,
             "draft_pincode": None, "draft_not_date": None}
+
+
+def understood(reading: Reading, topics: list) -> dict:
+    """What the ops screen shows under a customer's message. Fixed values only."""
+    fields = {
+        "day": reading.day and reading.day.isoformat(), "slot": reading.slot,
+        "refused_days": sorted(d.isoformat() for d in reading.rejected_days),
+        "refused_slots": sorted(reading.rejected_slots),
+        "request": reading.action, "asked": topics,
+        "answer": "yes" if reading.yes else "no" if reading.no else None,
+        "noticed": [name for name, seen in (("abuse", reading.abusive), ("discount", reading.discount),
+                                            ("off topic", reading.off_topic),
+                                            ("day too far", reading.far_day)) if seen]}
+    return {key: value for key, value in fields.items() if value}
 
 
 def missing_parts(draft) -> list[str]:
@@ -66,6 +80,8 @@ class Chats:
         self._locks: defaultdict[uuid.UUID, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._stopped: set[uuid.UUID] = set()  # said STOP: a write in flight must not retry
         self._opting_out: set[uuid.UUID] = set()  # a STOP message is being handled right now
+        # Per chat: {reply part: the same in English}, until the reply is stored.
+        self._english: defaultdict[uuid.UUID, dict] = defaultdict(dict)
 
     # ---------- the two things the eval endpoints do ----------
 
@@ -78,7 +94,8 @@ class Chats:
         if ndr is None and existing is None:
             raise ShipmentNotFound
         city = ndr.address.city if ndr and ndr.address else None
-        phone = self.keys.phone_hash(ndr.customer.phone if ndr and ndr.customer else None)
+        number = ndr.customer.phone if ndr and ndr.customer else None
+        phone = self.keys.phone_hash(number)
         # One chat per key and AWB: starting again reuses it and keeps counting decisions.
         chat_id = await self.pool.fetchval(
             "INSERT INTO conversations (id, tms_key_hash, tms_key_encrypted, awb, reason_code, "
@@ -94,6 +111,9 @@ class Chats:
         preferred = ndr.customer.preferred_language if ndr and ndr.customer else None
         await self.pool.execute("UPDATE conversations SET language = COALESCE(language, $2) "
                                 "WHERE id = $1", chat_id, language.from_tms(preferred))
+
+        if phone:
+            await self._update(chat_id, phone_last2="".join(c for c in number if c.isdigit())[-2:])
 
         name = ndr.customer.name if ndr and ndr.customer else None
         if name:  # only so that it can be cut out of what the AI sees
@@ -134,13 +154,13 @@ class Chats:
                 self._opting_out.discard(chat_id)
         async with self._locks[chat_id]:  # taken first, so messages keep their arrival order
             chat = await self._chat(chat_id)
-            await self._received(chat_id, text)
+            message_id = await self._received(chat_id, text)
             await self._follow_language(chat_id, text)
             if chat["opted_out_at"]:
                 return []
             notice = await self._take_notice(chat_id)
             try:
-                reply = await self._reply(await self._chat(chat_id), text)
+                reply = await self._reply(await self._chat(chat_id), text, message_id)
             except OutOfWordings:  # we have asked this in every way we know
                 reply = await self._hand_over(chat_id)
             if (await self._chat(chat_id))["opted_out_at"]:
@@ -152,10 +172,11 @@ class Chats:
             await self._record(chat_id, "agent", reply)
             return [reply]
 
-    async def _received(self, chat_id, text: str) -> None:
-        await self._record(chat_id, "customer", text)
+    async def _received(self, chat_id, text: str) -> int:
+        message_id = await self._record(chat_id, "customer", text)
         await self.pool.execute(
             "UPDATE conversations SET last_message_at = now() WHERE id = $1", chat_id)
+        return message_id
 
     async def _opt_out(self, chat_id, text: str) -> list[str]:
         """Block here first, then tell the TMS, confirm once, and say nothing ever again."""
@@ -168,7 +189,8 @@ class Chats:
             await self._block_phone(chat_id, chat["phone_hash"])
 
         async with self._locks[chat_id]:
-            await self._received(chat_id, text)
+            message_id = await self._received(chat_id, text)
+            await self._note(message_id, {"request": "opt_out"}, "code")
             await self._follow_language(chat_id, text)
             client = await self._client(chat_id)
             write_id = await self._save_opt_out(chat_id, client)
@@ -231,7 +253,7 @@ class Chats:
 
     # ---------- deciding what to say ----------
 
-    async def _reply(self, chat, text: str) -> str | None:
+    async def _reply(self, chat, text: str, message_id: int) -> str | None:
         chat_id, state, now = chat["id"], chat["state"], self.now()
         latest = await self._latest_decision(chat_id)
         collecting = chat["draft_action"] == "address_update"
@@ -247,6 +269,9 @@ class Chats:
             name=self.keys.decrypt(chat["name_encrypted"]) if chat["name_encrypted"] else None)
         await self._log_ai(chat_id, helped.calls)
         reading, topics = helped.reading, helped.topics
+        await self._note(message_id,
+                         understood(self.reader.answer(reading) if state == "confirming"
+                                    else reading, topics), helped.by)
         # Two days named and neither picked, by us or by the AI.
         unsettled = []
         two = reading.other_days - reading.rejected_days
@@ -992,9 +1017,24 @@ class Chats:
             "AND created_at >= COALESCE((SELECT max(created_at) FROM timeline_events "  # a restart
             "WHERE conversation_id = $1 AND event = 'conversation_opened'), '-infinity')", chat_id)
         spoken = (await self._chat(chat_id))["language"] or "en"
-        return render(template, {row["text"] for row in rows}, spoken, **values)
+        said, english = render_pair(template, {row["text"] for row in rows}, spoken, **values)
+        if said != english:
+            self._english[chat_id][said] = english
+        return said
 
-    async def _record(self, chat_id, sender: str, text: str) -> None:
-        await self.pool.execute(
-            "INSERT INTO messages (conversation_id, sender, text) VALUES ($1, $2, $3)",
-            chat_id, sender, text)
+    async def _record(self, chat_id, sender: str, text: str) -> int:
+        english = None
+        if sender == "agent":
+            parts = self._english.pop(chat_id, {})
+            translated = text
+            # Longest first, twice: a saved sentence can sit inside another one.
+            for said in sorted(parts, key=len, reverse=True) * 2:
+                translated = translated.replace(said, parts[said])
+            english = translated if translated != text else None
+        return await self.pool.fetchval(
+            "INSERT INTO messages (conversation_id, sender, text, english) VALUES ($1, $2, $3, $4) "
+            "RETURNING id", chat_id, sender, text, english)
+
+    async def _note(self, message_id: int, fields: dict, read_by: str) -> None:
+        await self.pool.execute("UPDATE messages SET understood = $2, read_by = $3 WHERE id = $1",
+                                message_id, json.dumps(fields), read_by)

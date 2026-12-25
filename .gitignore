@@ -20,3 +20,4 @@ npm-debug.log*
 
 # Logs
 *.log
+frontend/next-env.d.ts

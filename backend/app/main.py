@@ -18,6 +18,7 @@ from app.agent.dates import now_ist
 from app.agent.gemini import MODEL, GeminiReader
 from app.agent.local_reader import LocalRules
 from app.api import eval as eval_api
+from app.api import ops as ops_api
 from app.keys import KeyBox
 from app.tms.client import TMSClient
 from app.tms.limiter import SHARED_LIMITER, RateLimiter
@@ -39,7 +40,8 @@ def create_app(*, database_url: str | None = None, secret: str | None = None,
                eval_hooks: bool | None = None, http: httpx.AsyncClient | None = None,
                limiter: RateLimiter = SHARED_LIMITER, now: Callable[[], datetime] = now_ist,
                worker_seconds: float = 5.0, retry_base: float = 5.0,
-               tms_options: dict | None = None, ai=None) -> FastAPI:
+               tms_options: dict | None = None, ai=None,
+               passwords: dict | None = None, demo_tms_key: str | None = None) -> FastAPI:
     """Settings come from the environment. The arguments let tests replace them."""
     database_url = database_url or os.getenv("DATABASE_URL")
     secret = secret or os.getenv("EVAL_ENCRYPTION_KEY")
@@ -47,6 +49,10 @@ def create_app(*, database_url: str | None = None, secret: str | None = None,
         eval_hooks = os.getenv("ENABLE_EVAL_HOOKS", "").strip().lower() == "true"
     if eval_hooks and not (database_url and secret):
         raise RuntimeError("eval hooks need DATABASE_URL and EVAL_ENCRYPTION_KEY")
+    if passwords is None:
+        passwords = {"ops": os.getenv("OPS_PASSWORD"), "demo": os.getenv("DEMO_PASSWORD")}
+    demo_tms_key = demo_tms_key or os.getenv("TMS_API_KEY")
+    console = bool(database_url and secret and any(passwords.values()))  # no password, no routes
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -54,6 +60,9 @@ def create_app(*, database_url: str | None = None, secret: str | None = None,
             yield
             return
         keys = KeyBox(secret)
+        if console:
+            app.state.ops = ops_api.OpsAuth(
+                secret, passwords, keys.fingerprint(demo_tms_key) if demo_tms_key else None)
         pool = await db.connect(database_url)
         # One connection pool to the TMS for everyone; no read timeout here, the client has one.
         shared = http or httpx.AsyncClient(timeout=httpx.Timeout(None, connect=3.0, pool=3.0))
@@ -80,6 +89,8 @@ def create_app(*, database_url: str | None = None, secret: str | None = None,
     app.get("/health")(health)
     if eval_hooks:
         app.include_router(eval_api.router)
+    if console:
+        app.include_router(ops_api.router)
 
     @app.exception_handler(RequestValidationError)
     async def bad_request(request: Request, error: RequestValidationError) -> JSONResponse:

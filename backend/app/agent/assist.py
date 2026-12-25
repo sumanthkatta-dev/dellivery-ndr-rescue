@@ -23,6 +23,7 @@ class Assisted:
     topics: list
     failed: bool = False  # the AI was needed and gave nothing: ask, do not act on half a reading
     calls: tuple = ()
+    by: str = "code"  # who read it: code, Gemini or both
 
 
 def asks_something_unknown(text: str, topics: list) -> bool:
@@ -94,10 +95,11 @@ async def assist(ai, text: str, reading: Reading, found: address.Found, topics: 
         return plain
     masked = mask(text, name=name, awb=awb)
     if masked is None:  # needed, but it may not leave: ask rather than act on half a reading
-        return Assisted(reading, topics, failed=True)
+        return Assisted(reading, topics, failed=True, by="code (too private to send to Gemini)")
     result, calls = await ai.read(masked, today, asked)
     if result is None:
-        return Assisted(reading, topics, failed=True, calls=tuple(calls))
+        return Assisted(reading, topics, failed=True, calls=tuple(calls),
+                        by="code (Gemini did not answer)")
     merged = merge(reading, result, confirming)
     # "We cannot answer that" is only for a message in which nothing was understood.
     extra = [t for t in result.topics
@@ -107,4 +109,7 @@ async def assist(ai, text: str, reading: Reading, found: address.Found, topics: 
         merged = replace(merged, action=None)
     if refused:
         merged = replace(merged, no=reading.no and merged.no)
-    return Assisted(merged, topics + extra, calls=tuple(calls))
+    theirs = result.reading.understood or result.topics
+    mine = reading.understood or topics or reading.discount or reading.off_topic or reading.abusive
+    by = "code" if not theirs else "both" if mine else "Gemini"
+    return Assisted(merged, topics + extra, calls=tuple(calls), by=by)

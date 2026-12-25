@@ -118,7 +118,13 @@ def phrase(value, language: str):
 
 
 def render(name: str, already_sent: set[str], language: str = "en", **values) -> str:
-    """The first wording not yet used in this chat, even inside a longer message.
+    return render_pair(name, already_sent, language, **values)[0]
+
+
+def render_pair(name: str, already_sent: set[str], language: str = "en", **values) -> tuple[str, str]:
+    """(what the customer gets, the same wording in English).
+
+    The first wording not yet used in this chat, even inside a longer message.
 
     A statement may repeat once all are used. A question may not: it raises OutOfWordings.
     """
@@ -132,4 +138,6 @@ def render(name: str, already_sent: set[str], language: str = "en", **values) ->
                   if not any(part in message for message in sent)), None)
     if fresh is None and name in QUESTIONS:
         raise OutOfWordings(name)
-    return fresh or options[0]
+    chosen = fresh or options[0]
+    plain = {key: phrase(value, "en") for key, value in values.items()}
+    return chosen, LINES[name][options.index(chosen)]["en"].format(**plain)
