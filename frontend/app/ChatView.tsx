@@ -65,6 +65,7 @@ export function ChatView({ detail, onChange }: { detail: ChatDetail; onChange: (
         {chat.contacted_after !== null && (
           <p className="muted">{contacted(chat.contacted_after, chat.held_overnight)}</p>
         )}
+        {chat.dispute && <p className="muted">Customer disputes: {words(chat.dispute)}</p>}
         <p className="outcome">{chat.outcome}</p>
         {chat.why && <p className="why"><strong>Needs attention.</strong> {chat.why}</p>}
       </header>

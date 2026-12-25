@@ -170,7 +170,7 @@ def _summary(row, writes: list) -> dict:
     hashes or encrypted columns."""
     return {"id": str(row["id"]), "awb": row["awb"], "reason_code": row["reason_code"],
             "city": row["city"], "language": row["language"], "state": row["state"],
-            "ops_label": row["ops_label"], "attention": row["attention"], "owner": row["owner"],
+            "ops_label": row["ops_label"], "dispute": row["dispute"], "attention": row["attention"], "owner": row["owner"],
             "taken_over_by": row["taken_over_by"] if row["owner"] == "human" else None,
             "is_test": row["is_test"], "last_message_at": row["last_message_at"].isoformat(),
             "is_pilot": row["is_pilot"], "contacted_after": row["contacted_after"],

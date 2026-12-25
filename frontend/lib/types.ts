@@ -6,6 +6,7 @@ export type ChatRow = {
   language: string | null;
   state: string;
   ops_label: string | null;
+  dispute: string | null;
   last_message_at: string;
   last_sender: "customer" | "agent" | "human" | null;
   attention: boolean;

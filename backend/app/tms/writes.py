@@ -22,6 +22,10 @@ from .errors import OptedOutError, RejectedError, TmsError
 from .models import Outcome
 
 UNFINISHED = ("pending", "unknown", "not_sent")
+# Labels that a confirmed booking or return settles. Damage, rudeness, "it was delivered" and a
+# wish for a person stay until someone marks them done.
+SETTLED_BY_BOOKING = ["Closed politely", "Fixed, needs a slot", "No reply",
+                      "Customer disputes the reason"]
 FIXES = ("address_update", "prepaid")  # a booking waits for these
 
 # Which unfinished writes a new one makes out of date. Nothing retires an opt-out.
@@ -243,6 +247,10 @@ async def send(pool, client: TMSClient, write_id: int, *, now: datetime,
                         "WHERE id = $1 AND opted_out_at IS NULL", write["conversation_id"], action)
             else:
                 await _move_chat(db, write["conversation_id"], write_id, booked_in_tms)
+                if status == "confirmed" and action in ("reattempt", "rto"):
+                    await db.execute("UPDATE conversations SET ops_label = NULL WHERE id = $1 "
+                                     "AND ops_label = ANY($2::text[])", write["conversation_id"],
+                                     SETTLED_BY_BOOKING)
     return status
 
 

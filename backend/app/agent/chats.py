@@ -5,6 +5,7 @@ import json
 import logging
 import uuid
 from collections import defaultdict
+from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Callable
@@ -16,7 +17,7 @@ from app.tms import writes
 from app.tms.client import TMSClient
 from app.tms.errors import TmsError
 
-from . import language, questions
+from . import complaints, language, questions
 from .assist import assist
 from .dates import SUNDAY, open_days, open_slots
 from .reader import Reader, Reading
@@ -40,6 +41,13 @@ TEST_NAME = "Test Customer"  # the customer on every order our console and scrip
 FINISHED = ("RTO_CONFIRMED", "DELIVERED")  # shipment states with nothing left to deliver
 FIX_NAMES = {"address_update": "new address", "prepaid": "switch to online payment"}
 SAVED = {"address_update": "address_saved", "prepaid": "prepaid_saved"}
+# What we apologise for, and the label our team sees. The first kind found decides.
+SORRY = {"damaged": "sorry_damaged", "rude": "sorry_rude", "no_call": "sorry_no_call",
+         "no_visit": "sorry_no_visit", "not_refused": "sorry_not_refused", "late": "sorry_late",
+         "service": "sorry_service"}
+DELIVERED_LABEL = "Customer says it was delivered"
+DISPUTE_LABEL = "Customer disputes the reason"
+FLAGS = {"damaged": "Product reported damaged", "rude": "Rudeness reported"}
 NO_DRAFT = {"draft_action": None, "draft_house": None, "draft_landmark": None,
             "draft_pincode": None, "draft_not_date": None}
 
@@ -286,13 +294,16 @@ class Chats:
         chat_id, state, now = chat["id"], chat["state"], self.now()
         latest = await self._latest_decision(chat_id)
         collecting = chat["draft_action"] == "address_update"
-        said = text
+        # Complaints come out first, so no reader takes "nobody came" for a "no" or a day.
+        complaint = complaints.find(text)
+        said = text = complaint.rest
         topics, text = questions.find(text)
         reading, found = await understand(
             self.reader, text, now.date(), collecting=collecting,
             only_landmark_missing=collecting and missing_parts(chat) == ["landmark"])
+        # A complaint with nothing else to act on needs no AI: we know what to say.
         helped = await assist(
-            self.ai, said, reading, found, topics, now.date(), question_text=text,
+            None if complaint.kinds and not reading.understood else self.ai, said, reading, found, topics, now.date(), question_text=text,
             collecting=collecting, confirming=state == "confirming",
             asked=self._asked_about(chat), awb=chat["awb"],
             name=self.keys.decrypt(chat["name_encrypted"]) if chat["name_encrypted"] else None)
@@ -301,6 +312,8 @@ class Chats:
         await self._note(message_id,
                          understood(self.reader.answer(reading) if state == "confirming"
                                     else reading, topics), helped.by)
+        if complaint.kinds:
+            return await self._complaint(chat, complaint, reading, found, topics, now, latest)
         # Two days named and neither picked, by us or by the AI.
         unsettled = []
         two = reading.other_days - reading.rejected_days
@@ -346,6 +359,57 @@ class Chats:
         else:
             rest = await self._still_needed(chat_id)
         return f"{answers} {rest}" if rest else answers
+
+    async def _complaint(self, chat, complaint, reading: Reading, found: address.Found,
+                         topics: list, now: datetime, latest) -> str:
+        """Apologise for that exact thing, note it, then carry on. Never say who is right."""
+        chat_id, state = chat["id"], chat["state"]
+        if complaint.dispute:
+            await self._update(chat_id, dispute=complaint.dispute)
+        if "delivered" in complaint.kinds:  # no slot and no return: a person has to check
+            await writes.retire(self.pool, chat_id, ("not_sent",), ("reattempt", "rto"))
+            await self._update(chat_id, state="needs_ops", draft_date=None, draft_slot=None,
+                               ops_label=DELIVERED_LABEL, **NO_DRAFT)
+            await add_event(self.pool, chat_id, "needs_ops", "says it was delivered")
+            return await self._say(chat_id, "delivered_check")
+        label = next((FLAGS[kind] for kind in complaint.kinds if kind in FLAGS),
+                     DISPUTE_LABEL if complaint.dispute else None)
+        if label:  # a dispute must not hide a damage or rudeness flag
+            strong = [DELIVERED_LABEL, *FLAGS.values()]
+            await self.pool.execute(
+                "UPDATE conversations SET ops_label = $2 WHERE id = $1 AND (ops_label IS NULL "
+                "OR NOT ops_label = ANY($3::text[]) OR $2 = ANY($3::text[]))",
+                chat_id, label, strong)
+        said = [await self._say(chat_id, SORRY[complaint.kinds[0]])]
+        # A money demand alone gets the usual refusal, with its offer of a new day or a return.
+        # Not for damage or rudeness: our team looks at those.
+        offer = (reading.discount and not reading.understood and not found and not topics
+                 and state not in ("needs_ops", "writing", "resolved")
+                 and not set(FLAGS) & set(complaint.kinds))
+        if reading.discount and not offer:
+            said.append(await self._say(chat_id, "no_discount_note"))
+        reading = replace(reading, abusive=False, discount=False)
+        answers = None
+        if topics:
+            answers, handed_over = await self._answers(chat, topics)
+            said.append(answers)
+            if handed_over:
+                return " ".join(said)
+        chat = await self._chat(chat_id)
+        try:
+            if offer:
+                rest = await self._say(chat_id, "no_discount")
+            elif reading.understood or found:
+                rest = await self._respond(chat, reading, found, now, latest, asked=bool(topics))
+            elif state == "needs_ops":
+                rest = await self._say(chat_id, "needs_ops")
+            elif state in ("writing", "resolved") and latest:
+                rest = await self._report(chat_id, latest)
+            else:
+                rest = await self._question(chat)
+        except OutOfWordings:
+            rest = await self._hand_over(chat_id)
+        return " ".join([*said, rest] if rest else said)
 
     @staticmethod
     def _asked_about(chat) -> str:

@@ -24,7 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from app.agent import questions  # noqa: E402
+from app.agent import complaints, questions  # noqa: E402
 from app.agent.assist import assist  # noqa: E402
 from app.agent.gemini import MODEL, AIReading, Call, GeminiReader  # noqa: E402
 from app.agent.local_reader import LocalRules  # noqa: E402
@@ -89,7 +89,7 @@ async def run_chat(reader, chat: dict, ai=None, calls: list | None = None) -> di
         if is_opt_out(text):
             out["action"] = "opt_out"
             break
-        said = text
+        said = text = complaints.find(text).rest
         topics, text = questions.find(text)
         if topics:
             QUESTIONS_MATCHED.append((chat["conversation_id"], topics))
