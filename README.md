@@ -1,6 +1,13 @@
 # dellivery-ndr-rescue
 Multilingual AI agent and ops console to rescue failed COD deliveries (NDR) for Dellivery - India AI Open 2026.
 
+## Trying to break it
+
+Run on 25 Dec 2026.
+
+- **Messy conversations** (`evals/messy.py`, fake TMS, no AI): 23 of 23 pass. They cover a "yes" with nothing asked, two "yes" at once, unclear dates, bad pincodes, a split address, emoji, a 2,000 character message, two languages, STOP and a takeover while a booking is being saved.
+- **Load** (`scripts/load_check.py`, live server, sandbox TMS, one run): 10 chats at once, 30 requests, no errors, slowest reply 1.3 s, 10 of 10 booked exactly once. This stayed inside the 30 TMS calls a minute. A bigger burst would have to queue, and was not tried.
+
 ## Ops console
 
 The chats: what each customer wrote, what we understood, what was written to the delivery system,
