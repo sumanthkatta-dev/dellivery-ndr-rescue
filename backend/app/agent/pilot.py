@@ -281,6 +281,11 @@ class Pilot:
 
     async def _give_up(self, chat) -> None:
         chat_id = chat["id"]
+        if await self.chats._standing(chat_id, self.chats.now()):  # they went quiet mid-change
+            await self.pool.execute(
+                "UPDATE conversations SET state = 'resolved' WHERE id = $1 "
+                "AND owner = 'agent' AND opted_out_at IS NULL", chat_id)
+            return await add_event(self.pool, chat_id, "no_reply", "the booking stands")
         fixed = self.chats._fix_without_booking(await self.chats._latest_decision(chat_id))
         label = "Fixed, needs a slot" if fixed else chat["ops_label"] or "No reply"
         moved = await self.pool.fetchval(

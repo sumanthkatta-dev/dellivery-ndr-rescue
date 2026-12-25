@@ -6,6 +6,7 @@ STOP still works. A write that may already have reached the TMS is still finishe
 
 from datetime import datetime
 
+from app.agent.templates import OutOfWordings
 from app.db import add_event
 from app.tms import writes
 
@@ -66,6 +67,34 @@ async def give_back(chats, chat_id, name: str) -> None:
         await chats._update(chat_id, **columns)
         chats._human.discard(chat_id)
         await add_event(chats.pool, chat_id, "returned_to_agent", name)
+        await _say_where_things_stand(chats, chat_id)
+
+
+async def _say_where_things_stand(chats, chat_id) -> None:
+    """After a hand back: a booked chat is resolved, and a customer left waiting hears once what
+    is booked or what is still needed. Their old message is not read, so nothing is booked."""
+    chat = await chats._chat(chat_id)
+    if chat["opted_out_at"]:
+        return
+    standing = await chats._standing(chat_id, chats.now())
+    if standing and chat["state"] != "writing":
+        await chats._update(chat_id, state="resolved", draft_date=standing[0],
+                            draft_slot=standing[1])
+    last = await chats.pool.fetchval(
+        "SELECT sender FROM messages WHERE conversation_id = $1 ORDER BY id DESC LIMIT 1", chat_id)
+    if last != "customer":
+        return
+    chat, latest = await chats._chat(chat_id), await chats._latest_decision(chat_id)
+    try:
+        if standing:
+            text = await chats._say(chat_id, "still_booked", day=standing[0], slot=standing[1])
+        elif chat["state"] in ("writing", "resolved") and latest:
+            text = await chats._report(chat_id, latest)
+        else:
+            text = await chats._reminder(chat)
+    except OutOfWordings:
+        return
+    await chats._record(chat_id, "agent", text, if_agent=True, author="unprompted")
 
 
 async def mark_done(chats, chat_id, name: str, seen_at: datetime) -> None:

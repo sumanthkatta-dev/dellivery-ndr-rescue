@@ -193,14 +193,16 @@ class Chats:
 
     async def _from_people(self, chat_id, before: int) -> list[str]:
         rows = await self.pool.fetch(
-            "SELECT text FROM messages WHERE conversation_id = $1 AND sender = 'human' "
+            "SELECT text FROM messages WHERE conversation_id = $1 "
+            "AND (sender = 'human' OR author = 'unprompted') "
             "AND id < $2 AND id > COALESCE((SELECT max(id) FROM messages WHERE "
             "conversation_id = $1 AND sender = 'customer' AND id < $2), 0) ORDER BY id",
             chat_id, before)
         return [row["text"] for row in rows]
 
     async def _clear_draft(self, chat_id) -> None:
-        await self._update(chat_id, draft_date=None, draft_slot=None, **NO_DRAFT)
+        await self._update(chat_id, draft_date=None, draft_slot=None, offer_date=None,
+                           offer_slot=None, **NO_DRAFT)
         await self.pool.execute(
             "UPDATE conversations SET state = 'collecting_details' WHERE id = $1 "
             "AND state IN ('confirming', 'writing') AND NOT EXISTS (SELECT 1 FROM tms_writes "
@@ -294,6 +296,9 @@ class Chats:
         chat_id, state, now = chat["id"], chat["state"], self.now()
         latest = await self._latest_decision(chat_id)
         collecting = chat["draft_action"] == "address_update"
+        offer = (chat["offer_date"], chat["offer_slot"]) if chat["offer_date"] else None
+        if offer:  # it is only about the next message
+            await self._update(chat_id, offer_date=None, offer_slot=None)
         # Complaints come out first, so no reader takes "nobody came" for a "no" or a day.
         complaint = complaints.find(text)
         said = text = complaint.rest
@@ -344,6 +349,10 @@ class Chats:
         if (not topics and not content and not reading.abusive and questions.ASKS.search(text)
                 and state not in ("writing", "resolved")):
             topics = ["unknown"]
+        if offer and state == "resolved" and not topics and not complaint.kinds:
+            answer = await self._to_offer(chat, self.reader.answer(reading), offer, said, now)
+            if answer:
+                return answer
         if not topics:
             return await self._respond(chat, reading, found, now, latest)
 
@@ -359,6 +368,55 @@ class Chats:
         else:
             rest = await self._still_needed(chat_id)
         return f"{answers} {rest}" if rest else answers
+
+    async def _to_offer(self, chat, reading: Reading, offer: tuple, said: str,
+                        now: datetime) -> str | None:
+        """Their answer to "Want Sat instead?". A yes books nothing: it is confirmed first."""
+        chat_id, (day, slot) = chat["id"], offer
+        standing = await self._standing(chat_id, now)
+        if not standing:
+            return None
+        if reading.yes and not (reading.day or reading.slot) and slot in open_slots(day, now):
+            await self._update(chat_id, state="confirming", draft_date=day, draft_slot=slot)
+            return await self._say(chat_id, "confirm", day=day, slot=slot)
+        if reading.no and not reading.action and "cancel" not in said.lower():
+            return await self._say(chat_id, "still_booked", day=standing[0], slot=standing[1])
+        return None
+
+    async def _standing(self, chat_id, now: datetime) -> tuple[date, str] | None:
+        """The booked delivery, when no newer change is still on its way to the TMS."""
+        if any(w["status"] in writes.UNFINISHED for w in await self._latest_decision(chat_id)):
+            return None
+        return await self._standing_booking(chat_id, now.date())
+
+    async def _refuse_change(self, chat_id, standing: tuple, reason: str, slot: str,
+                             now: datetime) -> str:
+        """The new day cannot be booked: say what stands, why, and offer the nearest other."""
+        day, booked_slot = standing
+        other = next((d for d in open_days(now)
+                      if slot in open_slots(d, now) and (d, slot) != standing), None)
+        await self._update(chat_id, state="resolved", draft_date=day, draft_slot=booked_slot,
+                           offer_date=other,
+                           offer_slot=slot if other else None, **NO_DRAFT)
+        parts = [await self._say(chat_id, "still_booked", day=day, slot=booked_slot), reason]
+        if other:
+            parts.append(await self._say(chat_id, "offer_instead", day=other, slot=slot))
+        return " ".join(parts)
+
+    async def _why_not(self, chat_id, reading: Reading, day: date | None, slot: str | None,
+                       now: datetime) -> str | None:
+        """The real reason a day or slot cannot be booked, or None if it can."""
+        if reading.far_day:
+            return await self._say(chat_id, "why_not_far_date")
+        if day and not open_slots(day, now):
+            if day.weekday() == SUNDAY:
+                return await self._say(chat_id, "why_not_sunday")
+            if day == now.date():
+                return await self._say(chat_id, "why_not_today")
+            return await self._say(chat_id, "why_not_far", asked=day)
+        if day and slot and slot not in open_slots(day, now):
+            return await self._say(chat_id, "why_not_past", day=day, slot=slot)
+        return None
 
     async def _complaint(self, chat, complaint, reading: Reading, found: address.Found,
                          topics: list, now: datetime, latest) -> str:
@@ -490,8 +548,10 @@ class Chats:
                 if asked_before:
                     # Wanting a person does not take back a choice they already confirmed.
                     said.append(await self._hand_over(chat_id, drop_unsent=False))
+                    said.extend(await self._booking_stands(chat_id))
                     return " ".join(said), True
                 said.append(await self._say(chat_id, "person_flagged"))
+                said.extend(await self._booking_stands(chat_id))
             elif topic == "why_failed":
                 known = f"why_{reason}"
                 said.append(await self._say(chat_id, known if known in TEXTS else "why_unknown"))
@@ -506,6 +566,17 @@ class Chats:
             else:
                 said.append(await self._say(chat_id, topic, awb=chat["awb"]))
         return " ".join(said), False
+
+    async def _booking_stands(self, chat_id) -> list[str]:
+        """For a booked chat: say so, and stop asking for a day if a change was half made."""
+        standing = await self._standing(chat_id, self.now())
+        if not standing:
+            return []
+        day, slot = standing
+        await self.pool.execute(
+            "UPDATE conversations SET state = 'resolved', draft_date = $2, draft_slot = $3 "
+            "WHERE id = $1 AND state = 'collecting_details'", chat_id, day, slot)
+        return [await self._say(chat_id, "still_booked", day=day, slot=slot)]
 
     async def _shipment(self, chat_id, awb: str):
         """The shipment as it is now, or None if the TMS does not answer quickly."""
@@ -755,10 +826,23 @@ class Chats:
         not_day = turned_down[0] if turned_down else chat["draft_not_date"]
         draft["draft_not_date"] = None if not_day == day else not_day
 
+        unbookable = action != "rto" and bool(
+            reading.far_day or (day and not open_slots(day, now))
+            or (day and slot and slot not in open_slots(day, now)))
+        standing = await self._standing(chat_id, now) if action is None else None
+        if standing and unbookable:
+            reason = await self._why_not(chat_id, reading, day, slot, now)
+            return await self._refuse_change(chat_id, standing, reason,
+                                             slot or standing[1], now)
+        if standing and (day, slot) == standing and (reading.day or reading.slot):
+            await self._update(chat_id, state="resolved", draft_date=day, draft_slot=slot,
+                               **NO_DRAFT)
+            return await self._say(chat_id, "already_booked", day=day, slot=slot)
+
         # A booking or return they have moved away from must not be sent if it has not left yet.
         booking = next((w for w in latest if w["action"] in ("reattempt", "rto")), None)
-        if booking and (action == "rto" or booking["action"] == "rto"
-                        or (day, slot) != self._choice(booking)):
+        if booking and not unbookable and (action == "rto" or booking["action"] == "rto"
+                                           or (day, slot) != self._choice(booking)):
             await writes.retire(self.pool, chat_id, ("not_sent",), ("reattempt", "rto"))
 
         problem = None  # what is wrong with the pincode, if anything
@@ -780,7 +864,9 @@ class Chats:
             if day and day.weekday() == SUNDAY and not reading.far_day:
                 return await self._say(chat_id, "sunday_slot" if slot else "sunday",
                                        slot=slot, days=days)
-            return await self._say(chat_id, "bad_day", days=days)
+            reason = await self._why_not(chat_id, reading, day, slot, now)
+            said = await self._say(chat_id, "bad_day", days=days)
+            return f"{reason} {said}" if reason else said
         if day and slot and slot not in open_slots(day, now):
             await save("collecting_details", day, None)
             return await self._say(chat_id, "bad_slot", day=day, slots=open_slots(day, now))
@@ -892,7 +978,12 @@ class Chats:
         only_booking = booking is not None and len(latest) == 1
         day, slot = self._choice(booking) if booking else (None, None)
         if statuses & {"rejected", "mismatch"}:
-            return await self._say(chat_id, "failed" if only_booking else "failed_change")
+            failed = await self._say(chat_id, "failed" if only_booking else "failed_change")
+            standing = await self._standing(chat_id, self.now())
+            if only_booking and standing and "mismatch" not in statuses:
+                kept = await self._say(chat_id, "still_booked", day=standing[0], slot=standing[1])
+                return f"{failed} {kept}"
+            return failed
         if statuses & set(writes.UNFINISHED):
             if only_booking:
                 return await self._say(chat_id, "processing", day=day, slot=slot)
@@ -1123,7 +1214,7 @@ class Chats:
         return said
 
     async def _record(self, chat_id, sender: str, text: str, *, if_agent: bool = False,
-                      db=None) -> int | None:
+                      db=None, author: str | None = None) -> int | None:
         """if_agent: store it only while the agent owns the chat; None if a person took it.
         db: a connection, to store it as part of that connection's transaction."""
         english = None
@@ -1137,8 +1228,9 @@ class Chats:
         return await (db or self.pool).fetchval(
             "WITH chat AS (SELECT id FROM conversations WHERE id = $1 "
             "AND (NOT $5 OR owner = 'agent') FOR UPDATE) "
-            "INSERT INTO messages (conversation_id, sender, text, english) "
-            "SELECT id, $2, $3, $4 FROM chat RETURNING id", chat_id, sender, text, english, if_agent)
+            "INSERT INTO messages (conversation_id, sender, text, english, author) "
+            "SELECT id, $2, $3, $4, $6 FROM chat RETURNING id", chat_id, sender, text, english,
+            if_agent, author)
 
     async def _note(self, message_id: int, fields: dict, read_by: str) -> None:
         await self.pool.execute("UPDATE messages SET understood = $2, read_by = $3 WHERE id = $1",

@@ -577,6 +577,48 @@ LINES = {
          "ta": 'தெரிவித்ததற்கு நன்றி. எங்கள் குழு இதைச் சரிபார்க்கும்.',
          "hinglish": 'Batane ke liye thank you. Hamari team ise check karegi.'},
     ],
+    'still_booked': [
+        {"en": 'Your delivery is still booked for {day}, {slot}.',
+         "hi": 'आपकी डिलीवरी अब भी {day}, {slot} के लिए बुक है।',
+         "ta": 'உங்கள் டெலிவரி இன்னும் {day}, {slot} அன்று பதிவாகியுள்ளது.',
+         "hinglish": 'Aapki delivery abhi bhi {day}, {slot} ke liye book hai.'},
+    ],
+    'why_not_far': [
+        {"en": 'We can only book up to 3 days ahead, so {asked} is not possible yet.',
+         "hi": 'हम सिर्फ़ 3 दिन आगे तक बुक कर सकते हैं, इसलिए {asked} अभी संभव नहीं है।',
+         "ta": '3 நாட்கள் வரை மட்டுமே முன்பதிவு செய்ய முடியும், அதனால் {asked} இப்போது சாத்தியமில்லை.',
+         "hinglish": 'Hum sirf 3 din aage tak book kar sakte hain, isliye {asked} abhi possible nahi hai.'},
+    ],
+    'why_not_far_date': [
+        {"en": 'We can only book up to 3 days ahead, so that date is not possible yet.',
+         "hi": 'हम सिर्फ़ 3 दिन आगे तक बुक कर सकते हैं, इसलिए वह तारीख अभी संभव नहीं है।',
+         "ta": '3 நாட்கள் வரை மட்டுமே முன்பதிவு செய்ய முடியும், அதனால் அந்தத் தேதி இப்போது சாத்தியமில்லை.',
+         "hinglish": 'Hum sirf 3 din aage tak book kar sakte hain, isliye woh date abhi possible nahi hai.'},
+    ],
+    'why_not_sunday': [
+        {"en": "We don't deliver on Sundays.",
+         "hi": 'रविवार को डिलीवरी नहीं होती।',
+         "ta": 'ஞாயிற்றுக்கிழமை டெலிவரி இல்லை.',
+         "hinglish": 'Sunday ko delivery nahi hoti.'},
+    ],
+    'why_not_today': [
+        {"en": "Today's delivery slots are over.",
+         "hi": 'आज के डिलीवरी के समय निकल चुके हैं।',
+         "ta": 'இன்றைய டெலிவரி நேரங்கள் முடிந்துவிட்டன.',
+         "hinglish": 'Aaj ke delivery slots khatam ho chuke hain.'},
+    ],
+    'why_not_past': [
+        {"en": 'The {slot} slot for {day} has already passed.',
+         "hi": '{day} का {slot} वाला समय निकल चुका है।',
+         "ta": '{day} {slot} நேரம் ஏற்கனவே முடிந்துவிட்டது.',
+         "hinglish": '{day} ka {slot} wala slot nikal chuka hai.'},
+    ],
+    'offer_instead': [
+        {"en": 'Want {day}, {slot} instead?',
+         "hi": 'क्या इसके बदले {day}, {slot} रखें?',
+         "ta": 'அதற்குப் பதிலாக {day}, {slot} வேண்டுமா?',
+         "hinglish": 'Iske badle {day}, {slot} rakhein?'},
+    ],
     'needs_ops': [
         {"en": 'Our team will help you with this.',
          "hi": 'हमारी टीम इसमें आपकी मदद करेगी।',

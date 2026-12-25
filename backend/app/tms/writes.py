@@ -288,7 +288,14 @@ async def _move_chat(db, conversation_id, write_id: int, booked_in_tms: bool) ->
         "ON c.id = w.conversation_id WHERE w.conversation_id = $1 "
         "AND (w.decision_number = c.decision_number OR w.id = $2)", conversation_id, write_id)
     if any(w["status"] in ("rejected", "mismatch") for w in writes):
-        state = "needs_ops"
+        # A refused change of day leaves the earlier booking standing. The refused write still
+        # asks for a person's attention.
+        kept = all(w["action"] == "reattempt" and w["status"] == "rejected" for w in writes) and (
+            await db.fetchval(
+                "SELECT action FROM tms_writes WHERE conversation_id = $1 AND status = 'confirmed' "
+                "AND action IN ('reattempt', 'rto') ORDER BY id DESC LIMIT 1",
+                conversation_id) == "reattempt")
+        state = "resolved" if kept else "needs_ops"
     elif booked_in_tms or any(w["action"] in ("reattempt", "rto") and w["status"] == "confirmed"
                               for w in writes):
         state = "resolved"
