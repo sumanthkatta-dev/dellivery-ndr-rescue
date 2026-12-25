@@ -34,6 +34,9 @@ class FakeTMS:
         self.reason = "CUSTOMER_NOT_REACHABLE"
         self.phone = "9000000000"
         self.language = None
+        self.name = "T"
+        self.attempted_at = None
+        self.names = {}  # customer name by awb, for other_orders
         self.other_orders = []  # (awb, phone) of more open orders, listed one to a page
         self.statuses = {}  # shipment status by awb, where it differs
 
@@ -99,21 +102,28 @@ class FakeTMS:
         if path == "/v1/ndr":  # like the sandbox, listed items have no "status"
             item = {"ndr_id": "N1", "awb": AWB, "reason_code": self.reason,
                     "address": {"line1": "old lane", "city": "Mumbai", "pincode": "400013"},
-                    "customer": {"name": "T", "phone": self.phone,
+                    "attempted_at": self.attempted_at,
+                    "customer": {"name": self.name, "phone": self.phone,
                                  "preferred_language": self.language}}
             wanted = request.url.params.get("awb")
             if wanted:
                 item["status"] = "open"
             data = [item] if wanted in (None, AWB) else []
+            for awb, phone in self.other_orders:
+                if wanted == awb:
+                    data = [{**item, "awb": awb, "ndr_id": awb,
+                             "customer": {**item["customer"], "phone": phone}}]
             page = int(request.url.params.get("page", 1))
             if not wanted:
                 others = [{**item, "awb": awb, "ndr_id": awb,
                            "customer": {**item["customer"], "phone": phone}}
                           for awb, phone in self.other_orders]
+                for other in others:
+                    other["customer"]["name"] = self.names.get(other["awb"], self.name)
                 data = (data + others)[page - 1:page]
             more = not wanted and page < 1 + len(self.other_orders)
-            return httpx.Response(200, json={"data": data, "page": page, "per_page": 50,
-                                             "total": len(data),
+            return httpx.Response(200, json={"data": data, "page": page, "per_page": 50 if wanted else 1,
+                                             "total": 1 + len(self.other_orders),
                                              "next_page": page + 1 if more else None})
         if path.startswith("/v1/pincodes/"):
             code = path.rsplit("/", 1)[-1]

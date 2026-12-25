@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { LANGUAGES, REASONS, STATES, when, words } from "../lib/labels";
+import { LANGUAGES, REASONS, STATES, contacted, when, words } from "../lib/labels";
 import type { ChatRow } from "../lib/types";
 import { Badge } from "./ui";
 
@@ -79,6 +79,10 @@ export function ChatList({ chats, selected, onSelect }: {
                   {c.ops_label && <Badge tone="warn">{c.ops_label}</Badge>}
                   {c.attention && c.state !== "needs_ops" && <Badge tone="bad">Needs attention</Badge>}
                   {c.is_test && <Badge tone="quiet">Test</Badge>}
+                  {c.is_pilot && <Badge tone="quiet">Pilot</Badge>}
+                  {c.contacted_after !== null && (
+                    <span className="muted">{contacted(c.contacted_after, c.held_overnight)}</span>
+                  )}
                   <span className="muted">
                     {c.owner === "human" ? `With ${c.taken_over_by} · ` : ""}
                     {c.last_sender === "customer" ? "Customer wrote last"

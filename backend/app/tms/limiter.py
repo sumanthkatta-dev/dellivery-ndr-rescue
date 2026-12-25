@@ -16,6 +16,7 @@ class _Bucket:
 
     def __init__(self):
         self.sent = deque()     # times of recent requests
+        self.background = deque()  # of those, the ones nobody is waiting for
         self.waiting = set()    # (priority, arrival number) of everyone in the queue
         self.paused_until = 0.0  # set by a 429
         self.changed = asyncio.Event()
@@ -26,8 +27,9 @@ class _Bucket:
 
 
 class RateLimiter:
-    def __init__(self, limit: int = 28, window: float = 60.0):
+    def __init__(self, limit: int = 28, window: float = 60.0, background_limit: int = 5):
         self.limit = limit
+        self.background_limit = background_limit  # leaves the rest of the minute for customers
         self.window = window
         self._secret = secrets.token_bytes(32)  # new on every start
         self._buckets: dict[str, _Bucket] = {}
@@ -49,7 +51,8 @@ class RateLimiter:
         """Wait for a free slot and take it.
 
         Customer requests (background=False) go before polling. Within each group,
-        first come, first served. A caller that gives up uses no slot.
+        first come, first served. A caller that gives up uses no slot. Background work also
+        gets only background_limit of the slots in a window.
         """
         loop = asyncio.get_running_loop()
         bucket = self._bucket(name)
@@ -62,11 +65,17 @@ class RateLimiter:
                     now = loop.time()
                     while bucket.sent and now - bucket.sent[0] >= self.window:
                         bucket.sent.popleft()
+                    while bucket.background and now - bucket.background[0] >= self.window:
+                        bucket.background.popleft()
                     wait = bucket.paused_until - now
                     if len(bucket.sent) >= self.limit:
                         wait = max(wait, bucket.sent[0] + self.window - now)
+                    if background and len(bucket.background) >= self.background_limit:
+                        wait = max(wait, bucket.background[0] + self.window - now)
                     if wait <= 0:
                         bucket.sent.append(now)
+                        if background:
+                            bucket.background.append(now)
                         return
                 try:
                     await asyncio.wait_for(bucket.changed.wait(), wait)

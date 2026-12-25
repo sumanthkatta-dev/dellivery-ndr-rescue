@@ -40,6 +40,19 @@ export default function Console() {
         <button type="button" onClick={logOut}>Log out</button>
       </header>
       {stale && <p className="banner" role="status">Cannot refresh. Showing what was last loaded.</p>}
+      {!!list.data?.contact.orders && (
+        <p className="contact">
+          <span>
+            Contacted within 30 minutes: <strong>{list.data.contact.within_30} of{" "}
+            {list.data.contact.daytime}</strong> daytime failures
+          </span>
+          <span>
+            Held overnight: <strong>{list.data.contact.held}</strong>
+            {list.data.contact.held_waiting > 0 && ` (${list.data.contact.held_waiting} waiting for 9 AM)`}
+          </span>
+          {list.data.contact.skipped > 0 && <span>Not messaged: {list.data.contact.skipped}</span>}
+        </p>
+      )}
       <main>
         <nav className="list" aria-label="Chats">
           {list.data

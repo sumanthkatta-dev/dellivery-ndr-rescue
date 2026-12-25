@@ -90,6 +90,8 @@ def why(chat, writes: list) -> str:
     if label == "Closed politely":
         return (f"Customer was upset{nothing}."
                 + (" Check the booking is still wanted." if booked else "") + call)
+    if label == "No reply":
+        return f"No reply after a reminder{nothing}.{call}"
     if label == "Asked for a person":
         return f"Customer asked for a person{nothing}.{call}"
     return f"The agent could not finish this{nothing}.{call}"

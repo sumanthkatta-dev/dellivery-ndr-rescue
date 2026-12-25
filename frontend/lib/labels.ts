@@ -45,6 +45,12 @@ export const LANGUAGES: Record<string, string> = {
   hinglish: "Hinglish",
 };
 
+/** How long after the failed delivery the first message went out. */
+export function contacted(minutes: number, held: boolean): string {
+  const time = minutes < 120 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  return `${held ? "Held overnight. " : ""}Contacted ${time} after the failure`;
+}
+
 /** "some_code" becomes "Some code" when we have no nicer name. */
 export function words(code: string): string {
   const text = code.replace(/_/g, " ").toLowerCase();

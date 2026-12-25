@@ -13,7 +13,7 @@ export function TestPhone({ detail, onCreated, onSent }: {
   onCreated: (id: string) => void;
   onSent: () => void;
 }) {
-  const test = detail?.chat.is_test ? detail : null;
+  const test = detail?.chat.can_type ? detail : null;
   const [form, setForm] = useState({ reason: "FUTURE_DELIVERY_REQUESTED", language: "en", city: "Mumbai" });
   const [starting, setStarting] = useState(false);
   const [text, setText] = useState("");

@@ -17,6 +17,7 @@ from app.agent.chats import Chats
 from app.agent.dates import now_ist
 from app.agent.gemini import MODEL, GeminiReader
 from app.agent.local_reader import LocalRules
+from app.agent.pilot import Pilot, settings_from
 from app.api import eval as eval_api
 from app.api import ops as ops_api
 from app.keys import KeyBox
@@ -41,7 +42,8 @@ def create_app(*, database_url: str | None = None, secret: str | None = None,
                limiter: RateLimiter = SHARED_LIMITER, now: Callable[[], datetime] = now_ist,
                worker_seconds: float = 5.0, retry_base: float = 5.0,
                tms_options: dict | None = None, ai=None,
-               passwords: dict | None = None, demo_tms_key: str | None = None) -> FastAPI:
+               passwords: dict | None = None, demo_tms_key: str | None = None,
+               pilot_env: dict | None = None) -> FastAPI:
     """Settings come from the environment. The arguments let tests replace them."""
     database_url = database_url or os.getenv("DATABASE_URL")
     secret = secret or os.getenv("EVAL_ENCRYPTION_KEY")
@@ -75,7 +77,9 @@ def create_app(*, database_url: str | None = None, secret: str | None = None,
         if gemini is None and os.getenv("GEMINI_API_KEY"):  # without a key the code reads alone
             gemini = GeminiReader(os.getenv("GEMINI_API_KEY"), model=os.getenv("GEMINI_MODEL") or MODEL)
         app.state.chats = Chats(pool, keys, LocalRules(), make_client, now, retry_base, gemini)
-        worker = asyncio.create_task(loop.run(app.state.chats, worker_seconds))
+        settings = settings_from(os.environ if pilot_env is None else pilot_env)
+        app.state.pilot = Pilot(app.state.chats, settings) if settings else None
+        worker = asyncio.create_task(loop.run(app.state.chats, worker_seconds, app.state.pilot))
         try:
             yield
         finally:

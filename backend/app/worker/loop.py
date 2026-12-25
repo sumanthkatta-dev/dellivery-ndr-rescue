@@ -1,16 +1,27 @@
-"""Runs inside the web server: finishes unfinished writes, deletes old TMS keys, and after
-a live STOP opts out the phone's other orders."""
+"""Runs inside the web server: finishes unfinished writes, deletes old TMS keys, after a live
+STOP opts out the phone's other orders, and runs the pilot if it is switched on."""
 
 import asyncio
 import logging
 
 from app.agent.chats import Chats
+from app.agent.pilot import Pilot
 
 log = logging.getLogger(__name__)
 
 
-async def run(chats: Chats, seconds: float) -> None:
-    await asyncio.gather(_retries(chats, seconds), _other_orders(chats, seconds))
+async def run(chats: Chats, seconds: float, pilot: Pilot | None = None) -> None:
+    jobs = [_retries(chats, seconds), _other_orders(chats, seconds)]
+    if pilot:
+        jobs.append(_pilot(pilot))
+    await asyncio.gather(*jobs)
+
+
+async def _pilot(pilot: Pilot) -> None:
+    """On its own too: it waits its turn at the TMS behind everything else."""
+    while True:
+        await asyncio.sleep(pilot.settings.scan_seconds)
+        await pilot.round()  # logs its own errors
 
 
 async def _other_orders(chats: Chats, seconds: float) -> None:

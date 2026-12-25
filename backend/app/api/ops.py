@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 
 from app.agent import takeover
+from app.agent.chats import TEST_NAME
 from app.privacy.screen import hide_phones
 from app.tms.errors import TmsError
 
@@ -109,7 +110,8 @@ def _scope(request: Request, role: str) -> tuple[str, list]:
 # Each chat with: idle (a person has it and has done nothing for 30 minutes) and attention.
 # problem_at is the newest thing wrong; "Mark as done" settles everything up to then.
 _CHATS = """
-SELECT c.*, p.idle,
+SELECT c.*, p.idle, o.held AS held_overnight,
+       floor(extract(epoch FROM o.contacted_at - o.attempted_at) / 60)::int AS contacted_after,
        COALESCE(p.problem_at > COALESCE(c.done_at, '-infinity'), false) AS attention
 FROM conversations c CROSS JOIN LATERAL (
   SELECT c.owner = 'human' AND c.human_active_at < now() - interval '30 minutes' AS idle,
@@ -134,6 +136,20 @@ FROM conversations c CROSS JOIN LATERAL (
                  AND m.sender = 'customer' AND m.created_at > c.done_at) END
     ) AS problem_at
 ) p
+LEFT JOIN pilot_orders o ON o.conversation_id = c.id
+"""
+
+# First contact, as counted for the console. Held orders are counted even before they have a chat.
+_CONTACT = """
+SELECT count(*) AS orders,
+  count(*) FILTER (WHERE NOT held AND skipped IS NULL AND (contacted_at IS NOT NULL
+                   OR attempted_at < now() - interval '30 minutes')) AS daytime,
+  count(*) FILTER (WHERE NOT held AND skipped IS NULL
+                   AND contacted_at - attempted_at <= interval '30 minutes') AS within_30,
+  count(*) FILTER (WHERE held AND skipped IS NULL) AS held,
+  count(*) FILTER (WHERE held AND skipped IS NULL AND contacted_at IS NULL) AS held_waiting,
+  count(*) FILTER (WHERE skipped IS NOT NULL) AS skipped
+FROM pilot_orders WHERE
 """
 
 
@@ -157,6 +173,8 @@ def _summary(row, writes: list) -> dict:
             "ops_label": row["ops_label"], "attention": row["attention"], "owner": row["owner"],
             "taken_over_by": row["taken_over_by"] if row["owner"] == "human" else None,
             "is_test": row["is_test"], "last_message_at": row["last_message_at"].isoformat(),
+            "is_pilot": row["is_pilot"], "contacted_after": row["contacted_after"],
+            "held_overnight": bool(row["held_overnight"]),
             "outcome": status.outcome(row["opted_out_at"] is not None, writes),
             "why": status.why(row, writes) if row["attention"] else None}
 
@@ -171,7 +189,10 @@ async def chats(request: Request, who: dict = Depends(session)) -> dict:
         f"ORDER BY m.id DESC LIMIT 1) AS last_sender FROM ({_CHATS} WHERE {where}) c "
         f"ORDER BY attention DESC, last_message_at DESC LIMIT {NEWEST}", *values)
     writes = await _writes(pool, [row["id"] for row in rows])
-    return {"role": who["role"], "name": who["name"],
+    contact_where, contact_values = _scope(request, who["role"])
+    contact = await pool.fetchrow(
+        _CONTACT + contact_where.replace("c.tms_key_hash", "tms_key_hash"), *contact_values)
+    return {"role": who["role"], "name": who["name"], "contact": dict(contact),
             "chats": [{**_summary(row, writes.get(row["id"], [])), "last_sender": row["last_sender"]}
                       for row in rows]}
 
@@ -216,6 +237,7 @@ async def chat(chat_id: str, request: Request, who: dict = Depends(session)) -> 
         "server_time": server_time.isoformat(),
         "chat": {**_summary(row, writes), "phone_last2": row["phone_last2"],
                  "can_act": who["role"] == "ops" or row["is_test"],
+                 "can_type": _may_type(row, who["role"]),
                  "opted_out": row["opted_out_at"] is not None},
         "messages": [plain(m, text=hide_phones(m["text"]), english=hide_phones(m["english"]),
                            understood=m["understood"] and json.loads(m["understood"]))
@@ -231,6 +253,11 @@ async def chat(chat_id: str, request: Request, who: dict = Depends(session)) -> 
 
 
 # ---------- acting on a chat ----------
+
+
+def _may_type(row, role: str) -> bool:
+    """Who may write as the customer: anyone on a test chat, the private login on a pilot one."""
+    return row["is_test"] or (role == "ops" and row["is_pilot"] and not row["is_eval"])
 
 
 async def _may_act(request: Request, chat_id: str, who: dict):
@@ -314,7 +341,7 @@ async def new_test_chat(body: NewTest, request: Request, who: dict = Depends(ses
         try:
             ndr = await running.make_client(ops.demo_key).create_sandbox_ndr(
                 reason_code=body.reason, language=body.language, city=body.city,
-                customer_name="Test Customer", idempotency_key=once)
+                customer_name=TEST_NAME, idempotency_key=once)
             chat_id, _ = await running.start(ndr.awb, ops.demo_key)
         except TmsError:
             raise HTTPException(503, "The delivery system is not answering. Try again.") from None
@@ -328,7 +355,7 @@ async def new_test_chat(body: NewTest, request: Request, who: dict = Depends(ses
 async def as_customer(chat_id: str, body: Text, request: Request,
                       who: dict = Depends(session)) -> dict:
     row = await _one(request, chat_id, who["role"])
-    if not row["is_test"]:
+    if not _may_type(row, who["role"]):
         raise HTTPException(403, "Only a test chat can be written to as the customer.")
     running = request.app.state.chats
     sent = await running.pool.fetchval(

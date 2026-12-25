@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { ACTIONS, LANGUAGES, REASONS, STATES, WRITES, day, when, words } from "../lib/labels";
+import { ACTIONS, LANGUAGES, REASONS, STATES, WRITES, contacted, day, when, words } from "../lib/labels";
 import type { ChatDetail, Understood } from "../lib/types";
 import { Actions } from "./Actions";
 import { Badge } from "./ui";
@@ -52,6 +52,7 @@ export function ChatView({ detail, onChange }: { detail: ChatDetail; onChange: (
           <Badge tone={tone}>{state}</Badge>
           {chat.ops_label && <Badge tone="warn">{chat.ops_label}</Badge>}
           {chat.is_test && <Badge tone="quiet">Test chat</Badge>}
+          {chat.is_pilot && <Badge tone="quiet">Pilot</Badge>}
           <Badge tone={chat.owner === "human" ? "warn" : "quiet"}>
             {chat.owner === "human" ? `With ${chat.taken_over_by}` : "With the agent"}
           </Badge>
@@ -61,6 +62,9 @@ export function ChatView({ detail, onChange }: { detail: ChatDetail; onChange: (
           {LANGUAGES[chat.language ?? "en"]}
           {chat.phone_last2 && ` · Phone ••••••••${chat.phone_last2}`}
         </p>
+        {chat.contacted_after !== null && (
+          <p className="muted">{contacted(chat.contacted_after, chat.held_overnight)}</p>
+        )}
         <p className="outcome">{chat.outcome}</p>
         {chat.why && <p className="why"><strong>Needs attention.</strong> {chat.why}</p>}
       </header>

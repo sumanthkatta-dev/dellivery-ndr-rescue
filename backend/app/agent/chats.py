@@ -36,6 +36,7 @@ class ChatNotFound(Exception):
     pass
 
 
+TEST_NAME = "Test Customer"  # the customer on every order our console and scripts make
 FINISHED = ("RTO_CONFIRMED", "DELIVERED")  # shipment states with nothing left to deliver
 FIX_NAMES = {"address_update": "new address", "prepaid": "switch to online payment"}
 SAVED = {"address_update": "address_saved", "prepaid": "prepaid_saved"}
@@ -104,6 +105,8 @@ class Chats:
             "VALUES ($1, $2, $3, $4, $5, 'waiting_for_customer', $6, $7, $8) "
             "ON CONFLICT (tms_key_hash, awb) DO UPDATE SET "
             "tms_key_encrypted = EXCLUDED.tms_key_encrypted, last_message_at = now(), "
+            # An eval call on an order the pilot messaged makes it an eval chat: no reminders.
+            "is_eval = conversations.is_eval OR EXCLUDED.is_eval, "
             "city = COALESCE(EXCLUDED.city, conversations.city), "
             "phone_hash = COALESCE(EXCLUDED.phone_hash, conversations.phone_hash) "
             "RETURNING id",
@@ -199,7 +202,9 @@ class Chats:
     async def _received(self, chat_id, text: str) -> int:
         message_id = await self._record(chat_id, "customer", text)
         await self.pool.execute(
-            "UPDATE conversations SET last_message_at = now() WHERE id = $1", chat_id)
+            # They have replied, so "No reply" is no longer true.
+            "UPDATE conversations SET last_message_at = now(), "
+            "ops_label = NULLIF(ops_label, 'No reply') WHERE id = $1", chat_id)
         return message_id
 
     async def _opt_out(self, chat_id, text: str) -> list[str]:
@@ -956,6 +961,10 @@ class Chats:
                 phone = ndr.customer.phone if ndr.customer else None
                 if ndr.awb == chat["awb"] or self.keys.phone_hash(phone) != phone_hash:
                     continue
+                # A test order with no chat here yet (still being made, or made on another
+                # computer) is left alone too.
+                if ndr.customer.name == TEST_NAME:
+                    continue
                 # An eval chat for this order is left alone: the WHERE returns no row for it.
                 other_id = await self.pool.fetchval(
                     "INSERT INTO conversations (id, tms_key_hash, tms_key_encrypted, awb, "
@@ -1049,8 +1058,10 @@ class Chats:
             self._english[chat_id][said] = english
         return said
 
-    async def _record(self, chat_id, sender: str, text: str, *, if_agent: bool = False) -> int | None:
-        """if_agent: store it only while the agent owns the chat; None if a person took it."""
+    async def _record(self, chat_id, sender: str, text: str, *, if_agent: bool = False,
+                      db=None) -> int | None:
+        """if_agent: store it only while the agent owns the chat; None if a person took it.
+        db: a connection, to store it as part of that connection's transaction."""
         english = None
         if sender == "agent":
             parts = self._english.pop(chat_id, {})
@@ -1059,7 +1070,7 @@ class Chats:
             for said in sorted(parts, key=len, reverse=True) * 2:
                 translated = translated.replace(said, parts[said])
             english = translated if translated != text else None
-        return await self.pool.fetchval(
+        return await (db or self.pool).fetchval(
             "WITH chat AS (SELECT id FROM conversations WHERE id = $1 "
             "AND (NOT $5 OR owner = 'agent') FOR UPDATE) "
             "INSERT INTO messages (conversation_id, sender, text, english) "
