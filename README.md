@@ -18,7 +18,7 @@ The demo login sees only chats made with our own sandbox key, and can act only o
 
 1. Press **Test chat**. Pick "Not reachable", language "Hinglish", any city, then **Start test chat**. The panel on the right is the customer's phone.
 2. Type `delivery boy ne call hi nahi kiya, bahut bekar service hai`. The agent apologises and asks for a day. The chat is marked "Customer disputes the reason".
-3. Type `kal shaam ko`, then `haan`. It confirms first, then books in the sandbox TMS.
+3. Type `kal shaam ko`, then `haan`. It confirms first, then books in the sandbox TMS. If tomorrow is a Sunday, type `monday shaam ko`.
 4. Type `actually agle hafte` (next week). It cannot book that far, and says your booking still stands.
 5. Press **Take over**, send a reply, then **Return to agent**.
 6. Type `STOP`. It confirms once and says nothing more.
@@ -94,7 +94,7 @@ cd frontend; npm run dev                              # http://localhost:3000
 
 Run on 25 Dec 2026.
 
-- **Tests:** 1013 pass (pytest, real Postgres, fake TMS).
+- **Tests:** 1015 pass (pytest, real Postgres, fake TMS).
 - **The 300 sample chats:** 300 pass with code only, no AI. **This does not measure how well new messages are read: the rules were written after reading these samples.**
 - **Messy conversations** (`evals/messy.py`, fake TMS, no AI): 23 of 23 pass. They cover a "yes" with nothing asked, two "yes" at once, unclear dates, bad pincodes, a split address, emoji, a 2,000 character message, two languages, STOP and a takeover while a booking is being saved. We wrote these ourselves.
 - **Load** (`scripts/load_check.py`, live server, sandbox TMS, one run): 10 chats at once, 30 requests, no errors, slowest reply 1.3 s, 10 of 10 booked exactly once. This stayed inside the 30 TMS calls a minute. A bigger burst would have to queue, and was not tried.

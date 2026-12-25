@@ -19,8 +19,8 @@ _BAD = r"(?:worst|bad|poor|pathetic|terrible|horrible|useless|third[\s-]class|ba
 # In this order: the first one found decides what we apologise for.
 PATTERNS = {
     "delivered": [
-        r"\balready\s+(?:received|got|have)\s+(?:it|this|(?:the|my)\s+(?:order|parcel|package))\b",
-        r"\b(?:i\s+(?:have\s+)?received|i\s+got)\s+(?:it|(?:the|my)\s+(?:order|parcel|package))\b(?!\s+(?:today\s+)?(?:a\s+)?call)",
+        r"\balready\s+(?:received\s+(?:it|this)|(?:received|got|have)\s+(?:the|my)\s+(?:order|parcel|package))\b",
+        r"\bi\s+(?:have\s+)?received\s+(?:it|this)\b|\bi\s+(?:have\s+)?(?:received|got)\s+(?:the|my)\s+(?:order|parcel|package)\b",
         r"\b(?:it\s+(?:was|has\s+been|is)|already)\s+(?:already\s+)?delivered\b",
         rf"\b{_PARCEL}\s+(?:(?:mujhe|to|toh)\s+)?(?:mil\s+(?:gaya|gya|chuka|chuki|gayi)|receive\s+ho\s+(?:gaya|chuka)|aa\s+chuka)\b",
         rf"\b(?:mujhe\s+)?mil\s+(?:gaya|gya|chuka)\s+(?:hai\s+)?{_PARCEL}\b",
@@ -88,11 +88,17 @@ DISPUTES = {"no_call": "nobody_called", "no_visit": "nobody_came", "not_refused"
 # Parts of a sentence.
 SPLIT = re.compile(r"([,.!?;।\n]+|(?<!\S)(?:but|so|and|lekin|par|isliye|लेकिन|पर|इसलिए|ஆனா|ஆனால்)(?!\S))",
                    re.I)
+BUTS = ("but", "par", "lekin", "लेकिन", "पर", "ஆனா", "ஆனால்")
 # The words after a complaint are kept only if they ask for something.
 ASKING = re.compile(r"(?<!\S)(?:please|pls|send|deliver|come|bring|book|bhej\S*|aana|aa\s+ja\S*|aao|"
                     r"aaiye|kar\s+do|kardo|भेज\S*|आना|आओ|आइए|आ\s+जा\S*|அனுப்ப\S*|வாங்க|வாருங்கள்)", re.I)
 # "No, nobody called", "nahi, maine mana nahi kiya": this "no" is part of the complaint.
 ONLY_NO = re.compile(r"\W*(?:(?:no|nope|nahi|nahin|arre|ji|नहीं|जी|இல்ல|இல்லை)\W*)+")
+
+
+# "Call me before it is delivered", "jab parcel mil gaya": not saying it has arrived.
+NOT_YET = re.compile(r"(?<!\S)(?:when|once|before|after|if|until|unless|not|never|jab|agar|जब|अगर)(?!\S)|n't", re.I)
+ASKED = re.compile(r"(?<!\S)(?:kya|क्या)(?!\S)", re.I)
 
 
 @dataclass(frozen=True)
@@ -112,12 +118,19 @@ def find(text: str) -> Complaint:
     found = set()
     for index in range(0, len(pieces), 2):  # odd pieces are the separators
         matches = {kind: pattern.search(pieces[index]) for kind, pattern in FOUND.items()}
+        if delivered := matches["delivered"]:
+            asked = "?" in "".join(pieces[index + 1:index + 2]) or ASKED.search(pieces[index])
+            if asked or NOT_YET.search(pieces[index][:delivered.start()]):
+                matches["delivered"] = None
         ends = [match.end() for match in matches.values() if match]
         if not ends:
             continue
         found.update(kind for kind, match in matches.items() if match)
         tail = pieces[index][max(ends):]
         pieces[index] = tail if ASKING.search(tail) else " "
+        # "Haan, par koi nahi aaya": the "but" led into the complaint, so the yes is a plain yes.
+        if pieces[index] == " " and index and pieces[index - 1].lower() in BUTS:
+            pieces[index - 1] = " "
     if not found:
         return Complaint((), text)
     rest = "".join(" " if ONLY_NO.fullmatch(piece.lower()) else piece for piece in pieces)

@@ -139,7 +139,12 @@ def test_words_that_only_look_like_complaints():
     for text in ("Sorry I missed the call. Please come tomorrow evening.", "parcel nahi mila",
                  "I have not received it", "I haven't received it yet", "I received a call",
                  "bas call kr lena", "call mat karna, kal bhej do", "I was not at home",
-                 "please call me before you come", "अभी तक नहीं मिला"):
+                 "please call me before you come", "अभी तक नहीं मिला", "ok, I got it",
+                 "I'll pay when it is delivered", "call me before it is delivered",
+                 "I have not already received it", "has it already been delivered?",
+                 "jab parcel mil gaya tab paise dunga", "parcel mil gaya kya?",
+                 "agar parcel mil gaya to bata dunga", "पार्सल मिल गया क्या?",
+                 "जब पार्सल मिल गया तब"):
         assert complaints.find(text) == complaints.Complaint((), text), text
 
 
@@ -149,3 +154,24 @@ def test_each_label_says_what_to_do():
         chat = {"ops_label": label, "state": "needs_ops", "owner": "agent", "opted_out_at": None,
                 "taken_over_by": None, "idle": False}
         assert "could not finish" not in status.why(chat, [])
+
+
+def test_a_yes_with_a_complaint_still_books_once():
+    async def scenario(web, fake, said):
+        await said("kal shaam ko")
+        reply = await said("haan, par pichli baar koi nahi aaya")
+        assert len(fake.posts()) == 1, reply
+        assert (await row())["state"] == "resolved"
+
+    chat_with(scenario)
+
+
+def test_a_complaint_does_not_bring_back_a_day_they_argued_against():
+    async def scenario(web, fake, said):
+        reply = await said("nobody came, kal office jaana hai, saturday theek rahega")
+        assert "Thu 24" not in reply and fake.posts() == [], reply
+        await said("shaam")
+        await said("haan")
+        assert all(body["date"] != "2026-12-24" for _, body in fake.bookings)
+
+    chat_with(scenario, ai=FakeGemini(status=500).reader())

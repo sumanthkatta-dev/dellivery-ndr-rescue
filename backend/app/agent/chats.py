@@ -422,6 +422,8 @@ class Chats:
                          topics: list, now: datetime, latest) -> str:
         """Apologise for that exact thing, note it, then carry on. Never say who is right."""
         chat_id, state = chat["id"], chat["state"]
+        if state == "confirming":  # "haan, par pichli baar koi nahi aaya" is still a yes
+            reading = self.reader.answer(reading)
         if complaint.dispute:
             await self._update(chat_id, dispute=complaint.dispute)
         if "delivered" in complaint.kinds:  # no slot and no return: a person has to check
