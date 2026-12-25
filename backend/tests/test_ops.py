@@ -10,7 +10,7 @@ from test_ai import FakeGemini
 from test_chat_flow import fake_for
 from test_eval_flow import API_KEY, empty_database, run, say, server, start  # noqa: F401
 
-OPS, DEMO = "ops-pass-for-tests", "demo-pass-for-tests"
+OPS, DEMO = "ops-pass-for-tests", "demo123"
 PASSWORDS = {"ops": OPS, "demo": DEMO}
 
 

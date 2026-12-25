@@ -17,7 +17,7 @@ import uvicorn
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVER = "postgresql://postgres:postgres@127.0.0.1:5433"
-DEMO_PASSWORD = "rescue-demo-2026"  # the public demo login, also in README.md
+DEMO_PASSWORD = "demo123"  # the public demo login, also in README.md
 
 
 def load_env() -> None:

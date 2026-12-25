@@ -6,7 +6,7 @@ Multilingual AI agent and ops console to rescue failed COD deliveries (NDR) for 
 A read-only view of the chats: what each customer wrote, what we understood, what was written
 to the delivery system, and what the AI cost.
 
-**Demo login:** any name, password `rescue-demo-2026`. It shows only chats made with our own sandbox key.
+**Demo login:** name "sumanth" (or any name), password `demo123`. It shows only chats made with our own sandbox key.
 
 ### Run it on your computer
 
