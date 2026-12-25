@@ -22,7 +22,7 @@ The demo login sees only chats made with our own sandbox key, and can act only o
 4. Type `actually agle hafte` (next week). It cannot book that far, and says your booking still stands.
 5. Press **Take over**, send a reply, then **Return to agent**.
 6. Type `STOP`. It confirms once and says nothing more.
-7. Open **Numbers** and tick **Include test chats**.
+7. Open **Numbers**. With the demo login it starts with test chats included, and says so.
 
 "Kal" means tomorrow and there are no Sunday deliveries, so on some days the agent offers a different day than you asked for.
 
@@ -94,7 +94,7 @@ cd frontend; npm run dev                              # http://localhost:3000
 
 Run on 25 Dec 2026.
 
-- **Tests:** 1017 pass (pytest, real Postgres, fake TMS).
+- **Tests:** 1057 pass (pytest, real Postgres, fake TMS).
 - **The 300 sample chats:** 300 pass with code only, no AI. **This does not measure how well new messages are read: the rules were written after reading these samples.**
 - **Messy conversations** (`evals/messy.py`, fake TMS, no AI): 23 of 23 pass. They cover a "yes" with nothing asked, two "yes" at once, unclear dates, bad pincodes, a split address, emoji, a 2,000 character message, two languages, STOP and a takeover while a booking is being saved. We wrote these ourselves.
 - **Load** (`scripts/load_check.py`, live server, sandbox TMS, one run): 10 chats at once, 30 requests, no errors, slowest reply 0.9 s, 10 of 10 booked exactly once. This stayed inside the 30 TMS calls a minute. A bigger burst would have to queue, and was not tried.

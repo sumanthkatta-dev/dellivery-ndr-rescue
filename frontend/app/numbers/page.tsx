@@ -11,15 +11,17 @@ const ENOUGH = 5;
 const TARGET = 10; // rupees of AI cost per rescue
 
 export default function NumbersPage() {
-  const [tests, setTests] = useState(false);
-  const { data, error } = usePoll<Numbers>(`/api/ops/numbers?tests=${tests}`);
+  // Until the box is touched, the server decides: test chats in for the demo login only.
+  const [tests, setTests] = useState<boolean | null>(null);
+  const { data, error } = usePoll<Numbers>(
+    tests === null ? "/api/ops/numbers" : `/api/ops/numbers?tests=${tests}`);
 
   return (
     <>
       <header className="top">
         <h1>Numbers</h1>
         <label className="nav">
-          <input type="checkbox" checked={tests} onChange={(e) => setTests(e.target.checked)} />{" "}
+          <input type="checkbox" checked={tests ?? data?.include_tests ?? false} onChange={(e) => setTests(e.target.checked)} />{" "}
           Include test chats
         </label>
         <Link href="/">← Chats</Link>
@@ -41,7 +43,9 @@ function Figures({ data }: { data: Numbers }) {
   return (
     <>
       <p className="muted">
-        {data.include_tests ? "Real and test chats together." : "Real chats only, no test chats."}{" "}
+        {data.include_tests
+          ? <strong>These figures include test chats, not only real customers.</strong>
+          : "Real chats only, no test chats."}{" "}
         Counted from what is stored.
         {!contacted && !data.include_tests && " There are none yet. Tick “Include test chats”."}
       </p>

@@ -46,6 +46,17 @@ export const LANGUAGES: Record<string, string> = {
 };
 
 /** How long after the failed delivery the first message went out. */
+export const COMPLAINTS: Record<string, string> = {
+  delivered: "already received it",
+  damaged: "product damaged",
+  rude: "someone was rude",
+  no_call: "nobody called",
+  no_visit: "nobody came",
+  not_refused: "never refused it",
+  late: "delivery is late",
+  service: "bad service",
+};
+
 export function contacted(minutes: number, held: boolean): string {
   const time = minutes < 120 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
   return `${held ? "Held overnight. " : ""}Contacted ${time} after the failure`;

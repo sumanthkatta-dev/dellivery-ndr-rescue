@@ -62,7 +62,8 @@ def merge(code: Reading, ai, confirming: bool = False) -> Reading:
     # Offer the AI's day; like any day, it is booked only after the customer's yes.
     mine = None if code.day in said.rejected_days else code.day
     day = pick(mine, said.day, rejected_days)
-    slot = pick(code.slot, said.slot, rejected_slots)
+    # A slot the customer ruled out is no answer at all, so it does not count as disagreeing.
+    slot = pick(code.slot, None if said.slot in code.rejected_slots else said.slot, rejected_slots)
     action = pick(code.action, said.action)
     far_day = code.far_day or said.far_day
     if ai.depends or far_day:  # "after my exam": we cannot choose a day or time for them

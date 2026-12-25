@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { ACTIONS, LANGUAGES, REASONS, STATES, WRITES, contacted, day, when, words } from "../lib/labels";
+import { ACTIONS, COMPLAINTS, LANGUAGES, REASONS, STATES, WRITES, contacted, day, when, words } from "../lib/labels";
 import type { ChatDetail, Understood } from "../lib/types";
 import { Actions } from "./Actions";
 import { Badge } from "./ui";
@@ -10,6 +10,9 @@ function Reading({ fields, by }: { fields: Understood | null; by: string | null 
   if (!by || !fields) return <p className="reading muted">Reading not recorded</p>;
   if (by.startsWith("Not read")) return <p className="reading muted">{by}</p>;
   const items: [string, string][] = [];
+  if (fields.complaint) {
+    items.push(["Complaint", fields.complaint.map((kind) => COMPLAINTS[kind] ?? words(kind)).join(", ")]);
+  }
   if (fields.day) items.push(["Day", day(fields.day)]);
   if (fields.slot) items.push(["Slot", fields.slot]);
   if (fields.refused_days) items.push(["Refused days", fields.refused_days.map(day).join(", ")]);

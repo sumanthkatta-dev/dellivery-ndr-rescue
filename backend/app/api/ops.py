@@ -198,8 +198,14 @@ async def chats(request: Request, who: dict = Depends(session)) -> dict:
 
 
 @router.get("/numbers")
-async def figures(request: Request, tests: bool = False, who: dict = Depends(session)) -> dict:
-    """Counts only, of the chats this login may see. The demo login's are its own key's."""
+async def figures(request: Request, tests: bool | None = None,
+                  who: dict = Depends(session)) -> dict:
+    """Counts only, of the chats this login may see. The demo login's are its own key's.
+
+    Unless asked, test chats are counted for the demo login (it has little else) and left out
+    for the private one."""
+    if tests is None:
+        tests = who["role"] != "ops"
     where, values = _scope(request, who["role"])
     pool = request.app.state.chats.pool
     contact = await pool.fetchrow(

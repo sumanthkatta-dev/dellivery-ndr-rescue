@@ -9,6 +9,7 @@ from datetime import date
 
 from app.privacy import address
 
+from .later import later
 from .local_reader import LocalRules, words
 from .reader import Reader, Reading
 from .refusals import DAY_AFTER, refused_actions, ruled_out
@@ -46,7 +47,9 @@ def days_argued(text: str, today: date) -> frozenset:
 async def understand(reader: Reader, text: str, today: date, *, collecting: bool,
                      only_landmark_missing: bool = False) -> tuple[Reading, address.Found]:
     original = address.plain(text)  # Hindi and Tamil digits
+    original, not_slots, not_days, only = later(original, today)  # "after lunch"
     text, refused = ruled_out(original, today)  # "not tomorrow": no reader sees that day
+    refused |= not_days
     reading = await reader.read(text, today)
     found = address.read(original if not refused else text, expecting=collecting or reading.action == "address_update",
                          only_landmark_missing=only_landmark_missing)
@@ -57,6 +60,11 @@ async def understand(reader: Reader, text: str, today: date, *, collecting: bool
     if refused:
         reading = replace(reading, rejected_days=reading.rejected_days | refused, yes=False,
                           day=None if reading.day in refused else reading.day)
+    if not_slots:
+        refused_slots = reading.rejected_slots | not_slots
+        slot = reading.slot or only
+        reading = replace(reading, rejected_slots=refused_slots,
+                          slot=None if slot in refused_slots else slot)
     not_these = refused_actions(original)
     if reading.action in not_these:
         reading = replace(reading, action=None)

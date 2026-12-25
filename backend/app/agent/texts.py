@@ -363,6 +363,20 @@ LINES = {
          "ta": 'டெலிவரி நாளையும் நேரத்தையும் குறிப்பிடுங்கள்.',
          "hinglish": 'Please delivery ka din aur time likhiye.'},
     ],
+    'ask_both_from': [
+        {"en": 'Which day, and which slot: {slots}?',
+         "hi": 'कौन सा दिन, और कौन सा समय: {slots}?',
+         "ta": 'எந்த நாள், எந்த நேரம்: {slots}?',
+         "hinglish": 'Kaunsa din, aur kaunsa slot: {slots}?'},
+        {"en": 'Tell me a day and one of these slots: {slots}.',
+         "hi": 'एक दिन और इनमें से एक समय बताइए: {slots}।',
+         "ta": 'ஒரு நாளும் இந்த நேரங்களில் ஒன்றும் சொல்லுங்கள்: {slots}.',
+         "hinglish": 'Ek din aur inmein se ek slot bataiye: {slots}.'},
+        {"en": 'What day would you like, and {slots}?',
+         "hi": 'आपको कौन सा दिन चाहिए, और {slots}?',
+         "ta": 'உங்களுக்கு எந்த நாள் வேண்டும், {slots}?',
+         "hinglish": 'Aapko kaunsa din chahiye, aur {slots}?'},
+    ],
     'ask_day': [
         {"en": 'Got it, {slot}. Which day? You can pick {days}.',
          "hi": 'समझ गया, {slot}। कौन सा दिन? आप {days} चुन सकते हैं।',
@@ -788,6 +802,12 @@ LINES = {
          "hi": 'मुझे नहीं पता कि इस ऑर्डर का भुगतान कैसे हुआ, इसलिए रिफ़ंड के बारे में कुछ नहीं कह सकता।',
          "ta": 'இந்த ஆர்டருக்கு எப்படி பணம் செலுத்தப்பட்டது என்று தெரியாது, அதனால் ரீஃபண்ட் பற்றி எதுவும் சொல்ல முடியாது.',
          "hinglish": 'Mujhe nahi pata is order ka payment kaise hua, isliye refund ke baare mein kuch nahi keh sakta.'},
+    ],
+    'open_days_from': [
+        {"en": 'I can deliver on {days}: {slots}.',
+         "hi": 'मैं {days} को डिलीवरी करवा सकता हूँ: {slots}।',
+         "ta": '{days} டெலிவரி செய்ய முடியும்: {slots}.',
+         "hinglish": 'Main {days} ko delivery karwa sakta hoon: {slots}.'},
     ],
     'open_days': [
         {"en": 'I can deliver on {days}: morning, afternoon or evening.',

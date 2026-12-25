@@ -65,6 +65,7 @@ export type Understood = {
   asked?: string[];
   answer?: "yes" | "no";
   noticed?: string[];
+  complaint?: string[];
 };
 
 export type ChatDetail = {
