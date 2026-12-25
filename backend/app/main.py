@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import logging
 import os
 from datetime import datetime
 from typing import Callable
@@ -14,12 +15,19 @@ from fastapi.responses import JSONResponse
 from app import db
 from app.agent.chats import Chats
 from app.agent.dates import now_ist
+from app.agent.gemini import MODEL, GeminiReader
 from app.agent.local_reader import LocalRules
 from app.api import eval as eval_api
 from app.keys import KeyBox
 from app.tms.client import TMSClient
 from app.tms.limiter import SHARED_LIMITER, RateLimiter
 from app.worker import loop
+
+
+# The cost line of each AI call must reach the server's log. It never holds message text.
+_ai_log = logging.getLogger("app.agent.gemini")
+_ai_log.setLevel(logging.INFO)
+_ai_log.addHandler(logging.StreamHandler())
 
 
 def health() -> dict[str, str]:
@@ -31,7 +39,7 @@ def create_app(*, database_url: str | None = None, secret: str | None = None,
                eval_hooks: bool | None = None, http: httpx.AsyncClient | None = None,
                limiter: RateLimiter = SHARED_LIMITER, now: Callable[[], datetime] = now_ist,
                worker_seconds: float = 5.0, retry_base: float = 5.0,
-               tms_options: dict | None = None) -> FastAPI:
+               tms_options: dict | None = None, ai=None) -> FastAPI:
     """Settings come from the environment. The arguments let tests replace them."""
     database_url = database_url or os.getenv("DATABASE_URL")
     secret = secret or os.getenv("EVAL_ENCRYPTION_KEY")
@@ -53,7 +61,10 @@ def create_app(*, database_url: str | None = None, secret: str | None = None,
         def make_client(api_key: str) -> TMSClient:
             return TMSClient(api_key, http=shared, limiter=limiter, **(tms_options or {}))
 
-        app.state.chats = Chats(pool, keys, LocalRules(), make_client, now, retry_base)
+        gemini = ai
+        if gemini is None and os.getenv("GEMINI_API_KEY"):  # without a key the code reads alone
+            gemini = GeminiReader(os.getenv("GEMINI_API_KEY"), model=os.getenv("GEMINI_MODEL") or MODEL)
+        app.state.chats = Chats(pool, keys, LocalRules(), make_client, now, retry_base, gemini)
         worker = asyncio.create_task(loop.run(app.state.chats, worker_seconds))
         try:
             yield

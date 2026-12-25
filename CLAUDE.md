@@ -32,7 +32,7 @@ backend/app/agent/                            dates, message reader, STOP check,
 backend/app/api/                              eval endpoints
 backend/app/worker/                           finishes unfinished writes
 backend/app/db/                               connection pool and SQL migrations
-backend/app/privacy/                          local address reader (masking still planned)
+backend/app/privacy/                          local address reader and masking for the AI
 backend/tests/                                tests with a fake TMS
 frontend/                                     planned
 evals/                                        run_samples.py scores the readers on the sample chats

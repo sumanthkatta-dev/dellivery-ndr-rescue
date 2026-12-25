@@ -33,13 +33,13 @@ def empty_database():
 
 
 @contextlib.asynccontextmanager
-async def server(fake, *, now=WEDNESDAY, hooks=True, worker_seconds=3600, **tms):
+async def server(fake, *, now=WEDNESDAY, hooks=True, worker_seconds=3600, ai=None, **tms):
     """A running app. Leaving the block and entering again is a server restart."""
     options = {"base_url": "http://tms", "total_timeout": 1.0, "attempt_timeout": 0.2,
                "backoff": 0.01, **tms}
     app = create_app(database_url=DATABASE_URL, secret=SECRET, eval_hooks=hooks,
                      http=fake.client(), limiter=RateLimiter(), now=lambda: now,
-                     worker_seconds=worker_seconds, retry_base=0, tms_options=options)
+                     worker_seconds=worker_seconds, retry_base=0, tms_options=options, ai=ai)
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://app") as web:

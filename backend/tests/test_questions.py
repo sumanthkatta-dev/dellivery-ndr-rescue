@@ -138,7 +138,7 @@ def test_the_same_question_is_never_sent_twice_and_hands_over_after_three():
     fake = fake_for("ADDRESS_ISSUE")
     replies = chat(fake, *["12 Test Lane"] * 4)[1:]
     assert len(set(replies)) == 4
-    assert all("landmark, 6-digit pincode" in reply for reply in replies[:3])
+    assert all("landmark and 6-digit pincode" in reply for reply in replies[:3])
     assert "team" in replies[3] and column("state") == "needs_ops"
 
 

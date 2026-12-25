@@ -803,6 +803,8 @@ LINES = {
 
 # Small pieces that are slotted into the sentences above.
 WORDS = {
+    "not_day": {"en": "{slot} (not {day})", "hi": "{slot} ({day} नहीं)",
+                "ta": "{slot} ({day} இல்லை)", "hinglish": "{slot} ({day} nahi)"},
     "morning": {"en": "morning", "hi": "सुबह", "ta": "காலை", "hinglish": "subah"},
     "afternoon": {"en": "afternoon", "hi": "दोपहर", "ta": "மதியம்", "hinglish": "dopahar"},
     "evening": {"en": "evening", "hi": "शाम", "ta": "மாலை", "hinglish": "shaam"},

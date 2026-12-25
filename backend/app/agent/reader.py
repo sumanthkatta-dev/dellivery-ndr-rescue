@@ -24,6 +24,7 @@ class Reading:
     abusive: bool = False         # separate from the request: an angry customer still gets help
     discount: bool = False        # asks for a discount or a refund
     off_topic: bool = False
+    other_days: frozenset = frozenset()  # every day named, when there is more than one
     soft_yes: bool = False        # "done", "y": agreement only as an answer to "Is that right?"
 
     @property

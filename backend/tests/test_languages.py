@@ -43,8 +43,8 @@ def test_day_and_slot(text, day, slot):
 
 
 @pytest.mark.parametrize("text", ["haan pakka, bas call kr lena", "ठीक है, कर दीजिए",
-                                  "ஆமா, அதே நேரத்துல அனுப்புங்க", "Haan sahi hai", "ஆம், சரி",
-                                  "हाँ, सही है", "theek hai bhej do", "जी बिल्कुल"])
+                                  "ஆமா, அதே நேரத்துல அனுப்புங்க", "haan bilkul sahi", "ஆமாம் சரி",
+                                  "जी हाँ, ठीक", "theek hai bhej do", "जी बिल्कुल"])
 def test_yes(text):
     assert read(text).yes and not read(text).no
 
@@ -56,7 +56,7 @@ def test_not_a_yes(text):
 
 
 @pytest.mark.parametrize("text, action", [
-    ("nahi chahiye ab, wapas le jao", "rto"), ("मैंने यह ऑर्डर नहीं किया। रद्द कीजिए।", "rto"),
+    ("nahi chahiye ab, wapas le jao", "rto"), ("मैंने ऑर्डर नहीं किया था, इसे रद्द कर दीजिए", "rto"),
     ("இனி வேண்டாம், திருப்பி அனுப்புங்கள்", "rto"), ("cash nahi hai, upi se pay karunga", "prepaid"),
     ("क्या मैं ऑनलाइन भुगतान कर सकता हूँ?", "prepaid"), ("ஆன்லைனில் செலுத்தலாமா?", "prepaid"),
     ("bhai pincode galat tha shyd, abhi mat bhejo", "address_update")])
@@ -104,8 +104,8 @@ def test_questions(text, topic):
     assert questions.find(text)[0] == [topic]
 
 
-@pytest.mark.parametrize("text", ["Pagal ho kya, baar baar message kyun", "kal aa sakte ho?",
-                                  "पैसे वापस दो", "आज मैच कौन जीता?", "kal dopahar theek hai"])
+@pytest.mark.parametrize("text", ["pagal ho kya, itne message kyun", "kal aa sakte ho?",
+                                  "पैसे वापस दो", "मैच में कौन जीता?", "kal dopahar theek hai"])
 def test_not_a_customer_question(text):
     assert questions.find(text)[0] == []
 
@@ -289,3 +289,15 @@ def test_a_refused_slot_is_never_chosen(text, slot):
 @pytest.mark.parametrize("text", ["ji nahi", "जी नहीं", "nahi ji", "sorry nahi"])
 def test_a_polite_no_is_a_no(text):
     assert read(text).no and not read(text).yes
+
+
+@pytest.mark.parametrize("text, topic", [
+    ("kaun ho aap?", "who"), ("kaun hai ye", "who"), ("fraud to nahi hai na", "scam"),
+    ("कौन हो आप", "who"), ("யாரு நீங்க", "who"), ("எப்ப வரும்", "when"),
+    ("இது ஏமாத்து வேலையா", "scam"), ("aap kaun ho", "who"), ("robot ho kya", "bot"),
+    ("ye fraud hai kya", "scam"), ("aayega kab", "when"), ("kahan hai mera parcel", "where"),
+    ("paisa kitna dena hai", "amount"), ("nahi aaya kyun", "why_failed"),
+    ("धोखा तो नहीं है ना", "scam"), ("मिलेगा कब", "when")])
+def test_questions_in_either_word_order(text, topic):
+    assert questions.find(text)[0] == [topic]
+

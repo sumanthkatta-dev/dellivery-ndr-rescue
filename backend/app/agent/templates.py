@@ -57,6 +57,13 @@ class Summary:
     slot: str | None
 
 
+@dataclass(frozen=True)
+class SlotNot:
+    """A slot, with the day they turned down: "evening (not Sat 26 Dec)"."""
+    slot: str
+    other: date
+
+
 def word(key: str, language: str, **values) -> str:
     return WORDS[key][language].format(**values)
 
@@ -85,9 +92,14 @@ def phrase(value, language: str):
         return said[0] if len(said) == 1 else \
             f"{', '.join(said[:-1])} {word('or', language)} {said[-1]}"
     if isinstance(value, Missing):
-        return ", ".join(word(part, language) for part in value.parts)
+        said = [word(part, language) for part in value.parts]
+        return said[0] if len(said) == 1 else \
+            f"{', '.join(said[:-1])} {word('and', language)} {said[-1]}"
     if isinstance(value, Address):
         return ", ".join((value.house, near(value.landmark, language), value.pincode))
+    if isinstance(value, SlotNot):
+        return word("not_day", language, slot=phrase(value.slot, language),
+                    day=phrase(value.other, language))
     if isinstance(value, Summary):
         parts = []
         if value.action == "rto":

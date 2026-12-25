@@ -88,7 +88,7 @@ def test_a_refused_time_is_never_the_slot(text):
 
 
 @pytest.mark.parametrize("text", [
-    "stop bhejna band karo", "message mat bhejo", "Mujhe messages mat bhejna",
+    "ab stop bhejna band karo", "message mat bhejo", "Mujhe messages mat bhejna",
     "msg karna band karo", "message band kar do", "band karo ye messages",
     "whatsapp mat karo", "aaj se message mat bhejo", "kal bhi bola tha, message mat bhejo",
     "मैसेज मत भेजो", "मैसेज बंद करो", "मुझे मेसेज न भेजें", "संदेश भेजना बंद कीजिए",
@@ -100,7 +100,7 @@ def test_opt_out_in_other_languages(text):
 
 
 @pytest.mark.parametrize("text", [
-    "Pagal ho kya, baar baar message kyun", "परेशान मत करो", "stop wasting my time",
+    "pagal ho kya, itne message kyun", "परेशान मत करो", "stop wasting my time",
     "pareshan mat karo", "ஏன் திரும்பத் திரும்ப மெசேஜ்?", "बार बार मैसेज क्यों",
     # not on one day, or not at one time
     "kal mat bhejo", "Sunday ko delivery mat karo", "कल मत भेजो", "रविवार को मत भेजना",

@@ -113,6 +113,38 @@ LOCAL = [
                r"|(?:(?:किसी|एक)\s+)?(?:इंसान|व्यक्ति|आदमी|एजेंट)\s+से\s+बात(?:\s+(?:कर\S*(?:\s+(?:है|दो|दीजिए|सकता\s+हूँ))?))?"
                r"|(?:ஒருவரிடம்|ஆளிடம்|ஆள்\s*கிட்ட|மனிதரிடம்|ஏஜென்ட்\s*கிட்ட)\s+பேச\S*(?:\s+(?:வேண்டும்|வேணும்|முடியுமா))?"),
 ]
+# The same again with the words in the other order: "kaun ho aap", "fraud to nahi hai na".
+_BOT = r"(?:insaan|insan|robot|bot|machine)"
+_FRAUD = r"(?:scam|fraud|fake|dhokha)"
+LOCAL += [
+    ("who", r"\bkaun\s+(?:ho|hai|hain|h)\s+(?:aap|tum|ye|yeh)\b|\bkaun\s+(?:ho|hain)(?=\W*$)"
+            r"|\b(?:ye|yeh)\s+kaun\s+(?:hai|h)\b|\bwho\s+you\s+are\b"
+            r"|कौन\s+(?:हो|हैं|है)\s+(?:आप|तुम|ये|यह)|(?:ये|यह)\s+कौन\s+है"
+            r"|(?:யார்|யாரு)\s+(?:நீங்க(?:ள்)?|இது)"),
+    ("bot", rf"\b{_BOT}\s+(?:ho|hai|hain)\s+(?:kya\s+)?(?:aap|tum)\b|\b{_BOT}\s+ho\s+kya\b"
+            r"|(?:इंसान|रोबोट|मशीन)\s+(?:हो|हैं)\s+(?:क्या|आप)(?:\s+(?:आप|तुम))?"
+            r"|(?:மனிதரா|ரோபோவா)\s+நீங்க(?:ள்)?"),
+    ("scam", rf"\b{_FRAUD}\s+(?:to|toh)\s+(?:nahi|nahin)(?:\s+(?:hai|h))?(?:\s+na)?\b"
+             rf"|\b{_FRAUD}\s+(?:hai|h)\s+(?:kya\s+)?(?:ye|yeh)(?:\s+kya)?\b"
+             r"|(?:धोखा|फ्रॉड|स्कैम)\s+(?:तो\s+नहीं(?:\s+है)?(?:\s+ना)?|है\s+क्या)"
+             r"|(?:இது\s+)?(?:ஏமாத்து|ஏமாற்று|மோசடி|ஃப்ராடு|ஸ்கேம்)\s*(?:வேலை(?:யா|\s+இல்லையே)|தானா|இல்லையே)"
+             r"|ஏமாத்துறீங்களா"),
+    ("when", rf"\b(?:(?:mera|meri)\s+)?(?:{_HI_ORDER}\s+)?(?:aayega|aaega|aayegi|milega|milegi)\s+kab\b"
+             r"|(?:आएगा|आएगी|मिलेगा|मिलेगी)\s+कब"
+             r"|(?:(?:பார்சல்|ஆர்டர்)\s+)?(?:எப்ப|எப்போ|எப்போது)\s+(?:வரும்|கிடைக்கும்|வருவீங்க)\S*"
+             r"|வரும்\s+(?:எப்ப|எப்போ)\S*"),
+    ("where", rf"\b(?:kahan|kidhar)\s+(?:pahuncha\s+)?(?:hai\s+)?(?:(?:mera|meri)\s+)?{_HI_ORDER}\b"
+              r"|कहाँ\s+(?:है\s+)?(?:(?:मेरा|मेरी)\s+)?(?:पार्सल|ऑर्डर|सामान)"
+              r"|எங்(?:கே|க)\s+(?:இருக்கு\s+)?(?:(?:என்|என்னோட)\s+)?(?:பார்சல்|ஆர்டர்)"),
+    ("amount", r"\b(?:paisa|paise|rupaye|dena)\s+kitn[ae](?:\s+(?:dena|hai|hoga))*\b"
+               r"|(?:पैसे|पैसा|रुपये|देना)\s+कितन[ेा](?:\s+(?:देने|देना|है|हैं))*|பணம்\s+எவ்வளவு\S*"),
+    ("why_failed", rf"\b(?:nahi|nahin)\s+(?:aaya|aayi|hua|mila)\s+{_KYU}\b|नहीं\s+(?:आया|आई|हुई|मिला)\s+क्यों"
+                   r"|(?:வரல|வரவில்லை)\s+ஏன்"),
+    ("why_address", rf"\b(?:address|pata)\s+chahiye\s+{_KYU}\b|चाहिए\s+क्यों\s+पता|पता\s+चाहिए\s+क्यों"),
+    ("money_back", r"\b(?:wapas|wapis)\s+(?:milega|milenge)\s+(?:paisa|paise)\b|(?:मिलेगा|मिलेंगे)\s+(?:पैसा|पैसे)\s+वापस"),
+    ("person", r"\bbaat\s+karni\s+hai\s+(?:kisi\s+)?(?:insaan|insan|aadmi|agent)\s+se\b"),
+    ("open_days", r"\b(?:din|slot|time)\s+(?:kaunse|kaun\s*se)\s+(?:khule|available)(?:\s+(?:hai|hain))?\b"),
+]
 QUESTIONS = [(topic, re.compile(rf"(?:{words})(?:\s*[?.!।])*", re.I))
              for topic, words in PATTERNS + LOCAL]
 

@@ -4,12 +4,26 @@ The chat flow and evals/run_samples.py both use this, so the score is of what re
 """
 
 from dataclasses import replace
+import re
 from datetime import date
 
 from app.privacy import address
 
+from .local_reader import LocalRules, words
 from .reader import Reader, Reading
-from .refusals import ruled_out
+from .refusals import DAY_AFTER, refused_actions, ruled_out
+
+
+# "kal, nahi toh parso" and "tomorrow or friday" give a first choice. Without one of these, two
+# days mean we do not know which they want: "kal office jaana hai, monday theek rahega".
+CHOICE = re.compile(r"(?<!\S)(?:or|ya|nahi\s+toh?|nahin\s+toh?|warna|varna|otherwise|else|if not|या|वरना|"
+                    r"नहीं\s+तो|அல்லது|இல்லன்னா|இல்லாட்டி|இல்லை\s*என்றால்)(?!\S)", re.I)
+
+
+def days_named(text: str, today: date) -> frozenset:
+    tokens = words(DAY_AFTER.sub("parso", text))
+    found = (LocalRules()._time_word(tokens, at, today) for at in range(len(tokens)))
+    return frozenset(item[1] for item in found if item and item[0] == "day")
 
 
 async def understand(reader: Reader, text: str, today: date, *, collecting: bool,
@@ -26,4 +40,14 @@ async def understand(reader: Reader, text: str, today: date, *, collecting: bool
     if refused:
         reading = replace(reading, rejected_days=reading.rejected_days | refused, yes=False,
                           day=None if reading.day in refused else reading.day)
+    not_these = refused_actions(original)
+    if reading.action in not_these:
+        reading = replace(reading, action=None)
+    if "rto" in not_these:  # "do not cancel it" is not a "no", which can mean return it
+        reading = replace(reading, no=False)
+    named = days_named(original, today)
+    if len(named) > 1:
+        reading = replace(reading, other_days=named)
+        if len(named - reading.rejected_days) > 1 and not CHOICE.search(original):
+            reading = replace(reading, day=None, yes=False)  # ask, or let the AI say which
     return reading, found

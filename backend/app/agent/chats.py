@@ -6,6 +6,7 @@ import logging
 import uuid
 from collections import defaultdict
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Callable
 
 from app.db import add_event
@@ -16,10 +17,12 @@ from app.tms.client import TMSClient
 from app.tms.errors import TmsError
 
 from . import language, questions
+from .assist import assist
 from .dates import SUNDAY, open_days, open_slots
 from .reader import Reader, Reading
 from .stop import is_opt_out
-from .templates import (TEXTS, Address, Missing, OutOfWordings, PartDay, Summary, render)
+from .templates import (TEXTS, Address, Missing, OutOfWordings, PartDay, SlotNot, Summary,
+                        render)
 from .understand import understand
 
 log = logging.getLogger(__name__)
@@ -37,7 +40,7 @@ FINISHED = ("RTO_CONFIRMED", "DELIVERED")  # shipment states with nothing left t
 FIX_NAMES = {"address_update": "new address", "prepaid": "switch to online payment"}
 SAVED = {"address_update": "address_saved", "prepaid": "prepaid_saved"}
 NO_DRAFT = {"draft_action": None, "draft_house": None, "draft_landmark": None,
-            "draft_pincode": None}
+            "draft_pincode": None, "draft_not_date": None}
 
 
 def missing_parts(draft) -> list[str]:
@@ -49,7 +52,8 @@ def missing_parts(draft) -> list[str]:
 class Chats:
     def __init__(self, pool, keys: KeyBox, reader: Reader,
                  make_client: Callable[[str], TMSClient],
-                 now: Callable[[], datetime], retry_base: float = 5.0):
+                 now: Callable[[], datetime], retry_base: float = 5.0, ai=None):
+        self.ai = ai  # the Gemini reader; None means code only
         self.pool = pool
         self.keys = keys
         self.reader = reader
@@ -90,6 +94,10 @@ class Chats:
         preferred = ndr.customer.preferred_language if ndr and ndr.customer else None
         await self.pool.execute("UPDATE conversations SET language = COALESCE(language, $2) "
                                 "WHERE id = $1", chat_id, language.from_tms(preferred))
+
+        name = ndr.customer.name if ndr and ndr.customer else None
+        if name:  # only so that it can be cut out of what the AI sees
+            await self._update(chat_id, name_encrypted=self.keys.encrypt(name))
 
         async with self._locks[chat_id]:
             chat = await self._chat(chat_id)
@@ -227,13 +235,26 @@ class Chats:
         chat_id, state, now = chat["id"], chat["state"], self.now()
         latest = await self._latest_decision(chat_id)
         collecting = chat["draft_action"] == "address_update"
+        said = text
         topics, text = questions.find(text)
         reading, found = await understand(
             self.reader, text, now.date(), collecting=collecting,
             only_landmark_missing=collecting and missing_parts(chat) == ["landmark"])
+        helped = await assist(
+            self.ai, said, reading, found, topics, now.date(), question_text=text,
+            collecting=collecting, confirming=state == "confirming",
+            asked=self._asked_about(chat), awb=chat["awb"],
+            name=self.keys.decrypt(chat["name_encrypted"]) if chat["name_encrypted"] else None)
+        await self._log_ai(chat_id, helped.calls)
+        reading, topics = helped.reading, helped.topics
+        if helped.failed:
+            if not topics:
+                return await self._not_sure(chat, reading, latest)
+            await self._drop_refused(chat, reading)
         if state == "confirming":
             reading = self.reader.answer(reading)
-        content = reading.understood or found or reading.discount or reading.off_topic
+        content = not helped.failed and (
+            reading.understood or found or reading.discount or reading.off_topic)
         # A question we cannot answer: say so. After a booking, "is it done?" gets its status.
         if (not topics and not content and not reading.abusive and questions.ASKS.search(text)
                 and state not in ("writing", "resolved")):
@@ -253,6 +274,53 @@ class Chats:
         else:
             rest = await self._still_needed(chat_id)
         return f"{answers} {rest}" if rest else answers
+
+    @staticmethod
+    def _asked_about(chat) -> str:
+        """Which question the customer is answering, for the AI. Fixed words only."""
+        if chat["state"] == "confirming":
+            return "is this choice right, yes or no"
+        if chat["state"] == "waiting_for_customer" and chat["reason_code"] == "CUSTOMER_REFUSED":
+            return "do you want the order or should we return it"
+        if chat["state"] == "waiting_for_customer" and chat["reason_code"] == "COD_NOT_READY":
+            return "will you pay online or take a delivery slot"
+        return "which day and time should we deliver"
+
+    async def _log_ai(self, chat_id, calls) -> None:
+        for call in calls:
+            await self.pool.execute(
+                "INSERT INTO ai_calls (conversation_id, model, result, input_tokens, output_tokens, "
+                "cost_usd, ms) VALUES ($1, $2, $3, $4, $5, $6, $7)", chat_id, call.model,
+                call.result, call.input_tokens, call.output_tokens,
+                Decimal(f"{call.cost_usd:.8f}"), call.ms)
+
+    async def _drop_refused(self, chat, reading: Reading) -> None:
+        """The reading is not to be acted on, but what they ruled out is still dropped."""
+        if chat["state"] in ("writing", "resolved"):
+            return
+        if chat["draft_date"] in reading.rejected_days:
+            await self._update(chat["id"], draft_date=None, state="collecting_details")
+        if chat["draft_slot"] in reading.rejected_slots:
+            await self._update(chat["id"], draft_slot=None, state="collecting_details")
+
+    async def _not_sure(self, chat, reading: Reading, latest) -> str | None:
+        """The AI was needed and failed: one clear question, then our team. Act on nothing."""
+        chat_id, state = chat["id"], chat["state"]
+        if state == "needs_ops":
+            return None
+        if state in ("writing", "resolved") and latest:  # their confirmed choice stands
+            booking = next((w for w in latest if w["action"] == "reattempt"), None)
+            if booking:
+                day, slot = self._choice(booking)
+                if day in reading.rejected_days or slot in reading.rejected_slots:
+                    return await self._hand_over(chat_id)  # they now rule out what is booked
+            return await self._report(chat_id, latest)
+        await self._drop_refused(chat, reading)
+        count = chat["unclear_count"] + 1
+        await self._update(chat_id, unclear_count=count)
+        if count >= 2:
+            return await self._hand_over(chat_id)
+        return await self._question(await self._chat(chat_id), one_part=True)
 
     async def _answers(self, chat, topics: list[str]) -> tuple[str, bool]:
         """Short answers from what we know. True if the chat now goes to our team."""
@@ -353,7 +421,8 @@ class Chats:
         if state == "confirming":
             address_said = self._address(chat) if action == "address_update" else None
             return await self._say(chat_id, "remind_confirm",
-                                   summary=Summary(action, address_said, day, slot))
+                                   summary=Summary(action, address_said, day,
+                                                   self._slot_said(chat, day, slot)))
         if action == "address_update" and missing_parts(chat):
             return await self._say(chat_id, "remind_address",
                                    missing=Missing(tuple(missing_parts(chat))))
@@ -365,8 +434,20 @@ class Chats:
             return await self._say(chat_id, "remind_time", day=day,
                                    slots=open_slots(day, now))
         if slot and not day:
-            return await self._say(chat_id, "remind_day", slot=slot, days=open_days(now))
+            return await self._say(chat_id, "remind_day", slot=slot,
+                                   days=self._days_for(slot, now, chat["draft_not_date"]))
         return await self._say(chat_id, "remind_slot")
+
+    @staticmethod
+    def _slot_said(draft, day, slot):
+        other = draft["draft_not_date"]
+        return SlotNot(slot, other) if slot and other and other != day else slot
+
+    @staticmethod
+    def _days_for(slot: str | None, now: datetime, not_day: date | None = None) -> list[date]:
+        """The days to offer. Once we know the slot, only days where it can still be booked."""
+        days = [day for day in open_days(now) if not slot or slot in open_slots(day, now)]
+        return [day for day in days if day != not_day] or days
 
     @staticmethod
     def _address(draft) -> Address:
@@ -485,7 +566,8 @@ class Chats:
         if day and not slot and open_slots(day, now):
             return await self._say(chat_id, "ask_slot", day=day, slots=open_slots(day, now))
         if slot and not day:
-            return await self._say(chat_id, "ask_day", slot=slot, days=open_days(now))
+            return await self._say(chat_id, "ask_day", slot=slot,
+                                   days=self._days_for(slot, now, chat["draft_not_date"]))
         return await self._say(chat_id, "ask_both")
 
     async def _choose(self, chat, reading: Reading, found: address.Found, now: datetime,
@@ -518,6 +600,11 @@ class Chats:
             slot = reading.slot or slot
         if reading.far_day:
             day = None
+        # The day they turned down while choosing: said in the confirmation, never offered back.
+        turned_down = sorted(d for d in reading.rejected_days | (reading.other_days if day else
+                             frozenset()) if d != day and open_slots(d, now))
+        not_day = turned_down[0] if turned_down else chat["draft_not_date"]
+        draft["draft_not_date"] = None if not_day == day else not_day
 
         # A booking or return they have moved away from must not be sent if it has not left yet.
         booking = next((w for w in latest if w["action"] in ("reattempt", "rto")), None)
@@ -538,7 +625,7 @@ class Chats:
         async def save(state: str, day, slot) -> None:
             await self._update(chat_id, state=state, draft_date=day, draft_slot=slot, **draft)
 
-        days = open_days(now)
+        days = self._days_for(slot, now, draft["draft_not_date"])
         if reading.far_day or (day and not open_slots(day, now)):
             await save("collecting_details", None, slot)
             if day and day.weekday() == SUNDAY and not reading.far_day:
@@ -570,7 +657,7 @@ class Chats:
         action, day, slot = draft["draft_action"], draft["draft_date"], draft["draft_slot"]
         if action == "rto":
             return await self._say(chat_id, "confirm_rto")
-        values = {"day": day, "slot": slot} if day else {}
+        values = {"day": day, "slot": self._slot_said(draft, day, slot)} if day else {}
         if action == "address_update":
             values["address"] = self._address(draft)
             return await self._say(chat_id, "confirm_address_day" if day else "confirm_address",
@@ -830,8 +917,8 @@ class Chats:
 
     async def forget_old_keys(self) -> None:
         await self.pool.execute(
-            "UPDATE conversations c SET tms_key_encrypted = NULL "
-            "WHERE tms_key_encrypted IS NOT NULL "
+            "UPDATE conversations c SET tms_key_encrypted = NULL, name_encrypted = NULL "
+            "WHERE (tms_key_encrypted IS NOT NULL OR name_encrypted IS NOT NULL) "
             "AND last_message_at < now() - interval '24 hours' "
             "AND NOT EXISTS (SELECT 1 FROM opt_outs o WHERE o.conversation_id = c.id "
             "AND o.others_done_at IS NULL) "
