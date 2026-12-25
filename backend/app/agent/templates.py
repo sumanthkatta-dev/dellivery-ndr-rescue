@@ -19,7 +19,7 @@ QUESTIONS = {"ask_pay_or_slot", "ask_want_or_return", "ask_address", "short_pinc
              "unserved_pincode", "unchecked_pincode", "confirm_address", "confirm_address_day",
              "confirm_prepaid", "confirm_prepaid_day", "confirm_rto", "ask_both", "ask_day",
              "ask_slot", "bad_day", "sunday", "sunday_slot", "bad_slot", "confirm", "yes_or_no",
-             "no_discount", *REMINDERS}
+             "no_discount", "which_day", *REMINDERS}
 
 
 class OutOfWordings(Exception):

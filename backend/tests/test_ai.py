@@ -353,6 +353,22 @@ def test_a_second_choice_is_not_shown_as_a_refused_day(text):
     assert "(not " not in reply and "nahi)" not in reply
 
 
+@pytest.mark.parametrize("gemini", [None, FakeGemini(status=500)])
+def test_without_the_ai_a_day_argued_against_is_left_out_of_the_list(monkeypatch, gemini):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    replies = chat(fake_for(), OFFICE, "shaam ko", now=FRIDAY, ai=gemini.reader() if gemini else None)
+    assert "Mon 28" in replies[-1] and "Sat 26" not in " ".join(replies)
+
+
+@pytest.mark.parametrize("gemini", [None, FakeGemini(status=500)])
+def test_without_the_ai_we_ask_which_of_two_days(monkeypatch, gemini):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    fake = fake_for()
+    reply = chat(fake, "kal office jaana hai monday theek rahega", now=FRIDAY,
+                 ai=gemini.reader() if gemini else None)[-1]
+    assert "Sat 26" in reply and "Mon 28" in reply and "Tue" not in reply and fake.posts() == []
+
+
 # ---------- failures ----------
 
 @pytest.mark.parametrize("gemini", [

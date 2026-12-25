@@ -247,6 +247,24 @@ class Chats:
             name=self.keys.decrypt(chat["name_encrypted"]) if chat["name_encrypted"] else None)
         await self._log_ai(chat_id, helped.calls)
         reading, topics = helped.reading, helped.topics
+        # Two days named and neither picked, by us or by the AI.
+        unsettled = []
+        two = reading.other_days - reading.rejected_days
+        if (reading.day is None and len(two) > 1 and not topics and not collecting
+                and reading.action in (None, "reattempt")
+                and state in ("waiting_for_customer", "collecting_details", "confirming")):
+            argued = reading.argued & two
+            if len(argued) == 1:  # keep it out of every list of days from now on
+                day = next(iter(argued))
+                gone = {"draft_date": None, "state": "collecting_details"} \
+                    if chat["draft_date"] == day else {}
+                await self._update(chat_id, draft_not_date=day, **gone)
+                chat = await self._chat(chat_id)
+                state = chat["state"]
+            else:
+                unsettled = sorted(d for d in two if open_slots(d, now))
+        if len(unsettled) == 2:
+            return await self._which_day(chat, reading, unsettled, failed=helped.failed)
         if helped.failed:
             if not topics:
                 return await self._not_sure(chat, reading, latest)
@@ -293,6 +311,19 @@ class Chats:
                 "cost_usd, ms) VALUES ($1, $2, $3, $4, $5, $6, $7)", chat_id, call.model,
                 call.result, call.input_tokens, call.output_tokens,
                 Decimal(f"{call.cost_usd:.8f}"), call.ms)
+
+    async def _which_day(self, chat, reading: Reading, days: list, *, failed: bool) -> str:
+        """We cannot tell which of the two days they mean, so we ask about just those."""
+        chat_id, slot = chat["id"], chat["draft_slot"]
+        if failed:  # the AI could not help: the same limit as any unclear message
+            await self._drop_refused(chat, reading)
+            if chat["unclear_count"] >= 1:
+                return await self._hand_over(chat_id)
+            await self._update(chat_id, unclear_count=chat["unclear_count"] + 1)
+        else:
+            slot = reading.slot or slot
+        await self._update(chat_id, state="collecting_details", draft_date=None, draft_slot=slot)
+        return await self._say(chat_id, "which_day", days=days)
 
     async def _drop_refused(self, chat, reading: Reading) -> None:
         """The reading is not to be acted on, but what they ruled out is still dropped."""

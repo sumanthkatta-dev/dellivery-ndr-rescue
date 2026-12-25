@@ -25,6 +25,7 @@ class Reading:
     discount: bool = False        # asks for a discount or a refund
     off_topic: bool = False
     other_days: frozenset = frozenset()  # every day named, when there is more than one
+    argued: frozenset = frozenset()  # of those, days they gave a reason against
     soft_yes: bool = False        # "done", "y": agreement only as an answer to "Is that right?"
 
     @property

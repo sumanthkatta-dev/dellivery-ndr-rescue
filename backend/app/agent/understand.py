@@ -26,6 +26,23 @@ def days_named(text: str, today: date) -> frozenset:
     return frozenset(item[1] for item in found if item and item[0] == "day")
 
 
+# "kal office jaana hai, monday theek rahega": the part with a reason in it names the day they
+# cannot do. A place alone ("office") is not a reason: they may want it delivered there.
+REASON = re.compile(r"(?<!\S)(?:jaana|jana|jaunga|jaungi|going|shaadi|shadi|wedding|exam|interview|"
+                    r"travel\w*|busy|bahar|kaam|meeting|जाना|शादी|परीक्षा|काम|व्यस्त|बाहर|"
+                    r"கல்யாணம்|தேர்வு|வேலை\S*|போகணும்|பிஸி)(?!\S)", re.I)
+CLAUSE = re.compile(r"[,.;!?।\n]|(?<!\S)(?:so|and|but|isliye|aur|lekin|par|इसलिए|और|लेकिन)(?!\S)", re.I)
+
+
+def days_argued(text: str, today: date) -> frozenset:
+    days = set()
+    for part in CLAUSE.split(text):
+        named = days_named(part, today) if REASON.search(part) else ()
+        if len(named) == 1:  # two days in one part: we cannot tell which the reason is about
+            days |= named
+    return frozenset(days)
+
+
 async def understand(reader: Reader, text: str, today: date, *, collecting: bool,
                      only_landmark_missing: bool = False) -> tuple[Reading, address.Found]:
     original = address.plain(text)  # Hindi and Tamil digits
@@ -47,7 +64,7 @@ async def understand(reader: Reader, text: str, today: date, *, collecting: bool
         reading = replace(reading, no=False)
     named = days_named(original, today)
     if len(named) > 1 and not CHOICE.search(original):  # a second choice is not a refused day
-        reading = replace(reading, other_days=named)
+        reading = replace(reading, other_days=named, argued=days_argued(original, today))
         if len(named - reading.rejected_days) > 1:
             reading = replace(reading, day=None, yes=False)  # ask, or let the AI say which
     return reading, found
