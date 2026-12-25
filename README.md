@@ -32,4 +32,5 @@ npm run dev
 ### Deploy
 
 - Railway: set `OPS_PASSWORD` (private, sees every chat), `DEMO_PASSWORD` and `TMS_API_KEY`.
-- Vercel: project root `frontend/`, and `BACKEND_URL` set to the Railway address.
+- Vercel: project root `frontend/`, and `BACKEND_URL` set to the Railway address. Set
+  `DEMO_PASSWORD` to the same value as on Railway to show **Try the demo** on the login page.
