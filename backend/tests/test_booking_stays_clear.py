@@ -6,6 +6,7 @@ from datetime import datetime
 import pytest
 
 from app.agent.dates import IST
+from test_ai import FakeGemini
 from test_chat_flow import fake_for
 from test_eval_flow import booked, empty_database, rows, run, say, server, start  # noqa: F401
 from test_ops import PASSWORDS, log_in
@@ -149,3 +150,18 @@ def test_after_a_hand_back_an_unanswered_customer_hears_once(book_first):
         assert message in await said("ok")  # an eval caller gets it with the next reply
 
     friday(scenario, passwords=PASSWORDS)
+
+
+@pytest.mark.parametrize("asked", ["actually agle hafte", "actually tuesday"])
+def test_the_reason_is_still_given_when_the_ai_does_not_answer(asked):
+    """Found on the live link: Gemini timed out and the reply only repeated the booking."""
+    gemini = FakeGemini(status=500)
+
+    async def scenario(web, fake, said, chat):
+        await said("monday evening")
+        await said("yes")
+        reply = await said(asked)
+        assert "3 days ahead" in reply and "still booked" in reply, reply
+        assert await state() == "resolved" and booked(fake) == [MONDAY]
+
+    friday(scenario, ai=gemini.reader())

@@ -339,7 +339,7 @@ class Chats:
             return await self._which_day(chat, reading, unsettled, failed=helped.failed)
         if helped.failed:
             if not topics:
-                return await self._not_sure(chat, reading, latest)
+                return await self._not_sure(chat, reading, latest, now)
             await self._drop_refused(chat, reading)
         if state == "confirming":
             reading = self.reader.answer(reading)
@@ -512,7 +512,7 @@ class Chats:
         if chat["draft_slot"] in reading.rejected_slots:
             await self._update(chat["id"], draft_slot=None, state="collecting_details")
 
-    async def _not_sure(self, chat, reading: Reading, latest) -> str | None:
+    async def _not_sure(self, chat, reading: Reading, latest, now: datetime) -> str | None:
         """The AI was needed and failed: one clear question, then our team. Act on nothing."""
         chat_id, state = chat["id"], chat["state"]
         if state == "needs_ops":
@@ -523,6 +523,12 @@ class Chats:
                 day, slot = self._choice(booking)
                 if day in reading.rejected_days or slot in reading.rejected_slots:
                     return await self._hand_over(chat_id)  # they now rule out what is booked
+            # Saying why a day cannot be booked changes nothing, so it needs no AI.
+            standing = await self._standing(chat_id, now)
+            day, slot = reading.day, reading.slot or (standing and standing[1])
+            reason = standing and await self._why_not(chat_id, reading, day, slot, now)
+            if reason:
+                return await self._refuse_change(chat_id, standing, reason, slot, now)
             return await self._report(chat_id, latest)
         await self._drop_refused(chat, reading)
         count = chat["unclear_count"] + 1
@@ -831,7 +837,7 @@ class Chats:
         unbookable = action != "rto" and bool(
             reading.far_day or (day and not open_slots(day, now))
             or (day and slot and slot not in open_slots(day, now)))
-        standing = await self._standing(chat_id, now) if action is None else None
+        standing = await self._standing(chat_id, now) if action in (None, "reattempt") else None
         if standing and unbookable:
             reason = await self._why_not(chat_id, reading, day, slot, now)
             return await self._refuse_change(chat_id, standing, reason,
