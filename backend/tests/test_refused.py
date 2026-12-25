@@ -175,3 +175,38 @@ def test_the_open_days_answer_leaves_out_what_they_refused():
         assert "evening" in reply and "afternoon" not in reply and "morning" not in reply, reply
 
     chat_with(scenario)
+
+
+@pytest.mark.parametrize("ai", [None, FakeGemini(status=500)])
+@pytest.mark.parametrize("text", [
+    "I won't be available after 2", "I won't be at home after 2", "I'm busy after 5",
+    "2 baje ke baad main ghar par nahi rahunga", "after 2-3 days", "after 2 or 3 days",
+    "after 1 jan", "after 5 jan", "after 2, I will not be home", "दोपहर के बाद मैं घर पर बिल्कुल नहीं रहूँगा",
+    "மதியத்துக்கு அப்புறம் நான் வீட்டில் இருக்க மாட்டேன்"])
+def test_being_away_or_a_date_never_offers_the_evening(text, ai):
+    options = {} if ai is None else {"ai": ai.reader()}
+
+    async def scenario(web, fake, said):
+        for message in (text, "yes"):
+            reply = (await said(message)).lower()
+            assert not any(word in reply and "?" in reply and ("26" in reply or "24" in reply)
+                           for word in ("evening", "shaam", "शाम", "மாலை")), reply
+        assert fake.posts() == []
+        draft = (await rows("SELECT draft_slot FROM conversations"))[0]["draft_slot"]
+        assert draft != "evening", reply
+
+    chat_with(scenario, **options)
+
+
+def test_an_unclear_not_chooses_no_slot():
+    assert later("don't come in the morning come after 5", WEDNESDAY)[3] is None
+    assert later("kal nahi parso dopahar ke baad", WEDNESDAY)[3] is None
+    for text in ("no, after 5", "haan, 5 baje ke baad", "no problem, after 5"):
+        assert later(text, WEDNESDAY)[3] == "evening", text
+
+
+def test_a_date_after_is_told_it_is_too_far():
+    async def scenario(web, fake, said):
+        assert "3 days ahead" in await said("after 5 jan")
+
+    chat_with(scenario)
