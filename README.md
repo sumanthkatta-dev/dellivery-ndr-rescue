@@ -31,7 +31,7 @@ The demo login sees only chats made with our own sandbox key, and can act only o
 | Feature | State | Notes |
 |---|---|---|
 | Two eval endpoints | Done | See below |
-| Four languages | Done | Replies are fixed templates in all four. Tamil lines are not checked by a native speaker |
+| Four languages | Done | Replies are fixed templates in all four. Tamil lines were reviewed by AI and 18 were corrected, but no native speaker has checked them |
 | New day and slot, address, prepaid, return | Done | Each needs a "yes" |
 | One booking despite timeouts, 500s and retries | Done | Tested with a fake TMS that loses replies |
 | 30 TMS calls a minute | Done | Per key, in the server's memory |
@@ -107,7 +107,8 @@ The sample chats are private, so `evals/run_samples.py` needs a file that is not
 
 - Planning and code review: Claude, in chat.
 - Code: written with Claude Code.
-- Reply wording: checked with Gemini. Lines added on 25 Dec for complaints and refused changes have not been checked.
+- Reply wording: checked with Gemini. Lines added on 25 Dec for complaints and refused changes were not part of that check.
+- Tamil wording (26 Dec): reviewed by Claude, in chat. 18 lines were corrected, most of them back-translated with Google Translate. No native speaker has checked them.
 - Inside the product: Gemini (`gemini-3.1-flash-lite`) reads messages our code is unsure about. It writes no replies and calls nothing.
 
 **What I decided**

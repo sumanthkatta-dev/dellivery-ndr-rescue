@@ -94,7 +94,7 @@ LINES = {
          "hinglish": 'Pincode mein 6 digit hote hain. Dobara bhejiye.'},
         {"en": 'That pincode is too short. Please send all 6 digits.',
          "hi": 'यह पिनकोड छोटा है। पूरे 6 अंक भेजें।',
-         "ta": 'இந்த பின்கோடு குறைவாக உள்ளது. 6 இலக்கங்களையும் அனுப்புங்கள்.',
+         "ta": 'இந்த பின்கோடில் இலக்கங்கள் குறைவாக உள்ளன. 6 இலக்கங்களையும் அனுப்புங்கள்.',
          "hinglish": 'Yeh pincode chhota hai. Poore 6 digit bhejiye.'},
         {"en": 'I need the full 6-digit pincode. Could you check it?',
          "hi": 'मुझे पूरा 6 अंकों का पिनकोड चाहिए। जाँच लेंगे?',
@@ -112,7 +112,7 @@ LINES = {
          "hinglish": 'Woh pincode hamare delivery area ke bahar hai. Koi aur hai?'},
         {"en": 'We cannot reach that pincode. Is there a different one you can use?',
          "hi": 'उस पिनकोड तक हम नहीं पहुँच सकते। क्या कोई अलग पिनकोड है?',
-         "ta": 'அந்த பின்கோடை எங்களால் கவர் செய்ய முடியாது. வேறு பின்கோடு இருக்கிறதா?',
+         "ta": 'அந்த பின்கோடு பகுதிக்கு எங்களால் வர முடியாது. வேறு பின்கோடு இருக்கிறதா?',
          "hinglish": 'Us pincode tak hum nahi pahunch sakte. Koi alag pincode hai?'},
     ],
     'unchecked_pincode': [
@@ -182,7 +182,7 @@ LINES = {
          "hinglish": 'Online payment, delivery {day}, {slot}. Dono save kar doon?'},
         {"en": 'You pay online and we come on {day}, {slot}. Is that correct?',
          "hi": 'आप ऑनलाइन भुगतान करें और हम {day}, {slot} को आएँ। ठीक है?',
-         "ta": 'நீங்கள் ஆன்லைனில் செலுத்த, நாங்கள் {day}, {slot} வருகிறோம். சரிதானா?',
+         "ta": 'நீங்கள் ஆன்லைனில் செலுத்துவீர்கள், நாங்கள் {day}, {slot} வருவோம். சரிதானா?',
          "hinglish": 'Aap online pay karein aur hum {day}, {slot} ko aayein. Theek hai?'},
     ],
     'confirm_rto': [
@@ -246,7 +246,7 @@ LINES = {
     'stays_booked': [
         {"en": '{saved} Your delivery stays booked for {day}, {slot}.',
          "hi": '{saved} आपकी डिलीवरी {day}, {slot} के लिए बुक ही रहेगी।',
-         "ta": '{saved} உங்கள் டெலிவரி {day}, {slot} பதிவிலேயே இருக்கும்.',
+         "ta": '{saved} உங்கள் டெலிவரி {day}, {slot} நேரத்திற்கே பதிவில் இருக்கும்.',
          "hinglish": '{saved} Aapki delivery {day}, {slot} ke liye booked rahegi.'},
         {"en": '{saved} We will still come on {day}, {slot}.',
          "hi": '{saved} हम {day}, {slot} को ही आएँगे।',
@@ -262,7 +262,7 @@ LINES = {
     'saved_and_booked': [
         {"en": '{saved} Delivery is booked for {day}, {slot}.',
          "hi": '{saved} डिलीवरी {day}, {slot} के लिए बुक हो गई है।',
-         "ta": '{saved} டெலிவரி {day}, {slot} பதிவு செய்யப்பட்டது.',
+         "ta": '{saved} டெலிவரி {day}, {slot} நேரத்திற்குப் பதிவு செய்யப்பட்டுள்ளது.',
          "hinglish": '{saved} Delivery {day}, {slot} ke liye book ho gayi hai.'},
         {"en": '{saved} We will deliver on {day}, {slot}.',
          "hi": '{saved} हम {day}, {slot} को डिलीवर करेंगे।',
@@ -318,7 +318,7 @@ LINES = {
          "hinglish": 'Main discount ya refund nahi de sakta. Naya delivery din book kar sakta hoon ya return karwa sakta hoon. Aap kya chahenge?'},
         {"en": 'Discounts and refunds are not something I can give. Should I book a new day, or return the order?',
          "hi": 'छूट और रिफ़ंड देना मेरे हाथ में नहीं है। नया दिन बुक करूँ, या ऑर्डर वापस करूँ?',
-         "ta": 'தள்ளுபடி, ரீஃபண்ட் என்னால் தர முடியாது. புதிய நாள் பதிவு செய்யவா, ஆர்டரைத் திருப்பவா?',
+         "ta": 'தள்ளுபடி, ரீஃபண்ட் என்னால் தர முடியாது. புதிய நாள் பதிவு செய்யவா, ஆர்டரைத் திருப்பி அனுப்பவா?',
          "hinglish": 'Discount aur refund dena mere haath mein nahi hai. Naya din book karoon, ya order return karoon?'},
         {"en": 'No discount or refund is possible from me. Do you want another day, or a return?',
          "hi": 'मेरी तरफ़ से छूट या रिफ़ंड संभव नहीं है। दूसरा दिन चाहिए, या वापसी?',
@@ -458,7 +458,7 @@ LINES = {
          "hinglish": 'Sunday ko delivery nahi hoti. Maine {slot} note kar liya hai; {days} mein se chuniye.'},
         {"en": 'Sunday is not a delivery day. Which day instead for the {slot}: {days}?',
          "hi": 'रविवार डिलीवरी का दिन नहीं है। {slot} के लिए इसकी जगह कौन सा दिन: {days}?',
-         "ta": 'ஞாயிறு டெலிவரி நாள் அல்ல. ஞாயிறுக்குப் பதிலாக எந்த நாளின் {slot} வேண்டும்: {days}?',
+         "ta": 'ஞாயிறு டெலிவரி நாள் அல்ல. அதற்குப் பதிலாக, {slot} நேரத்திற்கு எந்த நாள் வேண்டும்: {days}?',
          "hinglish": 'Sunday delivery ka din nahi hai. {slot} ke liye uski jagah kaunsa din: {days}?'},
     ],
     'bad_slot': [
@@ -506,7 +506,7 @@ LINES = {
     'booked': [
         {"en": 'Done. Your delivery is booked for {day}, {slot}.',
          "hi": 'हो गया। आपकी डिलीवरी {day}, {slot} के लिए बुक है।',
-         "ta": 'ஆயிற்று. உங்கள் டெலிவரி {day}, {slot} பதிவு செய்யப்பட்டது.',
+         "ta": 'ஆயிற்று. உங்கள் டெலிவரி {day}, {slot} நேரத்திற்குப் பதிவு செய்யப்பட்டுள்ளது.',
          "hinglish": 'Ho gaya. Aapki delivery {day}, {slot} ke liye book hai.'},
         {"en": 'All set: {day}, {slot} is booked.',
          "hi": 'सब तय: {day}, {slot} बुक हो गया।',
@@ -516,11 +516,11 @@ LINES = {
     'already_booked': [
         {"en": 'Your delivery is already booked for {day}, {slot}.',
          "hi": 'आपकी डिलीवरी पहले से {day}, {slot} के लिए बुक है।',
-         "ta": 'உங்கள் டெலிவரி ஏற்கனவே {day}, {slot} பதிவில் உள்ளது.',
+         "ta": 'உங்கள் டெலிவரி ஏற்கனவே {day}, {slot} நேரத்திற்குப் பதிவாகியுள்ளது.',
          "hinglish": 'Aapki delivery pehle se {day}, {slot} ke liye book hai.'},
         {"en": 'You are booked for {day}, {slot}. Nothing else is needed.',
          "hi": 'आप {day}, {slot} के लिए बुक हैं। और कुछ करने की ज़रूरत नहीं।',
-         "ta": '{day}, {slot} உங்களுக்குப் பதிவாகியுள்ளது. வேறு எதுவும் தேவையில்லை.',
+         "ta": '{day}, {slot} நேரத்திற்கு உங்கள் டெலிவரி பதிவாகியுள்ளது. வேறு எதுவும் தேவையில்லை.',
          "hinglish": 'Aap {day}, {slot} ke liye booked hain. Aur kuch karne ki zaroorat nahi.'},
     ],
     'processing': [
@@ -536,7 +536,7 @@ LINES = {
     'failed': [
         {"en": 'Sorry, I could not book that. Our team will follow up with you.',
          "hi": 'माफ़ कीजिए, मैं वह बुक नहीं कर सका। हमारी टीम आपसे बात करेगी।',
-         "ta": 'மன்னிக்கவும், அதைப் பதிவு செய்ய முடியவில்லை. எங்கள் குழு பின்தொடரும்.',
+         "ta": 'மன்னிக்கவும், அதைப் பதிவு செய்ய முடியவில்லை. எங்கள் குழு உங்களைத் தொடர்பு கொள்ளும்.',
          "hinglish": 'Sorry, main woh book nahi kar saka. Hamari team follow up karegi.'},
         {"en": 'That booking did not go through. Our team will contact you.',
          "hi": 'वह बुकिंग नहीं हो पाई। हमारी टीम आपसे संपर्क करेगी।',
@@ -594,7 +594,7 @@ LINES = {
     'still_booked': [
         {"en": 'Your delivery is still booked for {day}, {slot}.',
          "hi": 'आपकी डिलीवरी अब भी {day}, {slot} के लिए बुक है।',
-         "ta": 'உங்கள் டெலிவரி இன்னும் {day}, {slot} அன்று பதிவாகியுள்ளது.',
+         "ta": 'உங்கள் டெலிவரி இன்னும் {day}, {slot} நேரத்திற்கே பதிவாகியுள்ளது.',
          "hinglish": 'Aapki delivery abhi bhi {day}, {slot} ke liye book hai.'},
     ],
     'why_not_far': [
@@ -686,7 +686,7 @@ LINES = {
          "hinglish": 'Main Dellivery ka automated assistant hoon, insaan nahi, aur hamari team sambhal sakti hai.'},
         {"en": 'I am an automated assistant from Dellivery, not a person; our team can take over.',
          "hi": 'मैं Dellivery का एक ऑटोमेटेड सहायक हूँ, व्यक्ति नहीं; हमारी टीम आगे ले सकती है।',
-         "ta": 'நான் Dellivery-யின் ஒரு தானியங்கி உதவியாளர், ஆள் இல்லை; எங்கள் குழு தொடரலாம்.',
+         "ta": 'நான் Dellivery-யின் ஒரு தானியங்கி உதவியாளர், மனிதர் அல்ல; எங்கள் குழு தொடரலாம்.',
          "hinglish": 'Main Dellivery ka automated assistant hoon, insaan nahi; hamari team baat sambhal sakti hai.'},
     ],
     'unknown': [
@@ -734,7 +734,7 @@ LINES = {
     'booked_for': [
         {"en": 'Your delivery is booked for {day}, {slot}.',
          "hi": 'आपकी डिलीवरी {day}, {slot} के लिए बुक है।',
-         "ta": 'உங்கள் டெலிவரி {day}, {slot} பதிவில் உள்ளது.',
+         "ta": 'உங்கள் டெலிவரி {day}, {slot} நேரத்திற்குப் பதிவாகியுள்ளது.',
          "hinglish": 'Aapki delivery {day}, {slot} ke liye book hai.'},
     ],
     'not_booked': [
@@ -816,13 +816,13 @@ LINES = {
          "hinglish": 'Main {days} ko delivery karwa sakta hoon: subah, dopahar ya shaam.'},
         {"en": 'The open days are {days}, each morning, afternoon or evening.',
          "hi": 'खुले दिन हैं {days}, हर दिन सुबह, दोपहर या शाम।',
-         "ta": 'திறந்த நாட்கள் {days}; ஒவ்வொன்றிலும் காலை, மதியம் அல்லது மாலை.',
+         "ta": 'டெலிவரி கிடைக்கும் நாட்கள் {days}; ஒவ்வொன்றிலும் காலை, மதியம் அல்லது மாலை.',
          "hinglish": 'Open din hain {days}, har din subah, dopahar ya shaam.'},
     ],
     'person_flagged': [
         {"en": "I have flagged this chat for our team, though I can't say when they will reply.",
          "hi": 'मैंने यह चैट हमारी टीम को भेज दी है, पर वे कब रिप्लाई करेंगे यह पक्का नहीं है।',
-         "ta": 'இந்த உரையாடலை எங்கள் குழுவுக்குக் குறித்துவிட்டேன்; அவர்கள் எப்போது பதிலளிப்பார்கள் என்று சொல்ல முடியாது.',
+         "ta": 'இந்த உரையாடலை எங்கள் குழுவுக்குத் தெரிவித்துவிட்டேன்; அவர்கள் எப்போது பதிலளிப்பார்கள் என்று சொல்ல முடியாது.',
          "hinglish": 'Maine yeh chat hamari team ke liye flag kar di hai, par woh kab reply karenge yeh nahi keh sakta.'},
     ],
     'remind_slot': [
@@ -836,7 +836,7 @@ LINES = {
          "hinglish": 'Aage badhne ke liye mujhe delivery ka din aur slot chahiye.'},
         {"en": 'I still need the day and slot that suit you.',
          "hi": 'आपके लिए ठीक दिन और समय बताना अभी बाकी है।',
-         "ta": 'உங்களுக்கு வசதியான நாளும் நேரமும் இன்னும் வரவில்லை.',
+         "ta": 'உங்களுக்கு வசதியான நாளும் நேரமும் எனக்கு இன்னும் தேவை.',
          "hinglish": 'Aapke liye theek din aur slot batana abhi baaki hai.'},
     ],
     'remind_day': [
@@ -874,7 +874,7 @@ LINES = {
          "hinglish": 'Aage badhne ke liye apna {missing} bhejiye.'},
         {"en": 'I am still waiting for your {missing}.',
          "hi": 'मुझे अब भी आपके {missing} का इंतज़ार है।',
-         "ta": 'உங்கள் {missing} இன்னும் எதிர்பார்க்கிறேன்.',
+         "ta": 'உங்கள் {missing} எனக்கு இன்னும் கிடைக்கவில்லை.',
          "hinglish": 'Mujhe abhi bhi aapke {missing} ka intezaar hai.'},
         {"en": 'Once I have your {missing}, we can continue.',
          "hi": 'आपका {missing} मिलते ही हम आगे बढ़ेंगे।',
