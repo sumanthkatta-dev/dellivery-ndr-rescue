@@ -165,3 +165,29 @@ def test_the_reason_is_still_given_when_the_ai_does_not_answer(asked):
         assert await state() == "resolved" and booked(fake) == [MONDAY]
 
     friday(scenario, ai=gemini.reader())
+
+
+def test_opening_the_order_again_does_not_book_it_twice():
+    async def scenario(web, fake, said, chat):
+        await said("monday evening")
+        await said("yes")
+        assert (await start(web))["conversation_id"] == chat  # lost the chat, opens it again
+        assert "already booked" in await said("monday evening")
+        assert booked(fake) == [MONDAY] and len(fake.posts()) == 1
+
+    friday(scenario)
+
+
+def test_opening_the_order_again_and_changing_the_day_keeps_only_the_new_one():
+    async def scenario(web, fake, said, chat):
+        await said("monday evening")
+        await said("yes")
+        assert (await start(web))["conversation_id"] == chat
+        await said("saturday evening")
+        await said("yes")
+        assert booked(fake) == [MONDAY, ("2026-12-26", "evening")]
+        assert fake.shipment["next_attempt"] == {"date": "2026-12-26", "slot": "evening"}
+        decisions = await rows("SELECT decision_number FROM tms_writes ORDER BY id")
+        assert [r["decision_number"] for r in decisions] == [1, 2]
+
+    friday(scenario)

@@ -16,7 +16,7 @@ The demo login sees only chats made with our own sandbox key, and can act only o
 
 ### Two minutes
 
-1. Press **Test chat**. Pick "Not reachable", language "Hinglish", any city, then **Start test chat**. The panel on the right is the customer's phone. A test chat needs the sandbox TMS to create an order, so while the sandbox is down it shows "The delivery system is not answering".
+1. Press **Test chat**. Pick "Not reachable", language "Hinglish", any city, then **Start test chat**. The panel on the right is the customer's phone. A test chat needs the sandbox TMS to create an order, so if the sandbox is failing it shows "The delivery system is not answering".
 2. Type `delivery boy ne call hi nahi kiya, bahut bekar service hai`. The agent apologises and asks for a day. The chat is marked "Customer disputes the reason".
 3. Type `kal shaam ko`, then `haan`. It confirms first, then books in the sandbox TMS. If tomorrow is a Sunday, type `monday shaam ko`.
 4. Type `actually agle hafte` (next week). It cannot book that far, and says your booking still stands.
@@ -92,9 +92,9 @@ cd frontend; npm run dev                              # http://localhost:3000
 
 ## Test results
 
-Run on 25 Dec 2026.
+Tests, samples and messy conversations run on 26 Dec 2026. Load check run on 25 Dec 2026.
 
-- **Tests:** 1081 pass (pytest, real Postgres, fake TMS).
+- **Tests:** 1083 pass (pytest, real Postgres, fake TMS).
 - **The 300 sample chats:** 300 pass with code only, no AI. **This does not measure how well new messages are read: the rules were written after reading these samples.**
 - **Messy conversations** (`evals/messy.py`, fake TMS, no AI): 23 of 23 pass. They cover a "yes" with nothing asked, two "yes" at once, unclear dates, bad pincodes, a split address, emoji, a 2,000 character message, two languages, STOP and a takeover while a booking is being saved. We wrote these ourselves.
 - **Load** (`scripts/load_check.py`, live server, sandbox TMS, one run): 10 chats at once, 30 requests, no errors, slowest reply 0.9 s, 10 of 10 booked exactly once. This stayed inside the 30 TMS calls a minute. A bigger burst would have to queue, and was not tried.
@@ -151,10 +151,11 @@ It is off unless the first three settings are present. If one cannot be read, no
 | `QUIET_FROM_HOUR` | no messages from this hour, IST | 21 |
 | `QUIET_UNTIL_HOUR` | until this hour, IST | 9 |
 
-### Proven on the live app, and not yet
+### Proven on the live app
 
 - **Proven (26 Dec 2026):** order `DLVSF94919C6` was held overnight, got its first message at 9:05 AM, one reminder at 10:07 and went to `needs_ops` at 11:08, with nobody touching it. Three more pilot orders did the same.
-- **Not proven yet:** contacting a customer within 30 minutes of a daytime failure. Since about 3:50 PM on 26 Dec the sandbox TMS returns 500 for `POST /v1/sandbox/ndr` and `POST /v1/sandbox/tenants`, the calls that create test data. Reads still work. AccioJob has been told.
+- **Proven once (26 Dec 2026):** a daytime failure was contacted within 30 minutes. Pilot order `DLVS3B86546A` failed at 6:07 PM IST and got its first message at 6:10 PM, 3 minutes 13 seconds later, with nobody clicking. This is one order, made by our script.
+- **Sandbox outage (26 Dec 2026):** the sandbox TMS returned 500 when creating test data from about 3:50 PM, and was working again by 5:13 PM the same day.
 
 ## Deploy
 
