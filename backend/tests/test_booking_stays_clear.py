@@ -1,14 +1,16 @@
 """The chat found on the live link on 25 Dec, 9:21 PM: a booked delivery, a change we cannot
 make, then a request for a person."""
 
-from datetime import datetime
+from datetime import date, datetime
 
 import pytest
 
 from app.agent.dates import IST
+from app.agent.templates import render_pair
 from test_ai import FakeGemini
 from test_chat_flow import fake_for
-from test_eval_flow import booked, empty_database, rows, run, say, server, start  # noqa: F401
+from test_eval_flow import booked, empty_database, rows, run, say, server, start, statuses  # noqa: F401
+from fake_tms import AWB
 from test_ops import PASSWORDS, log_in
 
 FRIDAY_NIGHT = datetime(2026, 12, 25, 21, 21, tzinfo=IST)  # Tuesday the 29th is 4 days ahead
@@ -172,7 +174,7 @@ def test_opening_the_order_again_does_not_book_it_twice():
         await said("monday evening")
         await said("yes")
         assert (await start(web))["conversation_id"] == chat  # lost the chat, opens it again
-        assert "already booked" in await said("monday evening")
+        assert "booked for Mon 28 Dec, evening" in await said("monday evening")
         assert booked(fake) == [MONDAY] and len(fake.posts()) == 1
 
     friday(scenario)
@@ -189,5 +191,154 @@ def test_opening_the_order_again_and_changing_the_day_keeps_only_the_new_one():
         assert fake.shipment["next_attempt"] == {"date": "2026-12-26", "slot": "evening"}
         decisions = await rows("SELECT decision_number FROM tms_writes ORDER BY id")
         assert [r["decision_number"] for r in decisions] == [1, 2]
+
+    friday(scenario)
+
+
+# ---- A booked order opened again must not be asked for a day, or be turned into a return ----
+
+async def reopen(web) -> str:
+    return " ".join(m["text"] for m in (await start(web))["messages"])
+
+
+async def book_and_reopen(web, said) -> str:
+    await said("monday evening")
+    await said("yes")
+    return await reopen(web)
+
+
+def test_the_reopened_chat_names_the_booking_and_stays_resolved():
+    async def scenario(web, fake, said, chat):
+        first = await book_and_reopen(web, said)
+        assert first == "Your delivery is already booked for Mon 28 Dec, evening."
+        assert await state() == "resolved" and booked(fake) == [MONDAY]
+        assert await reopen(web)  # and again: there is still something to say
+
+    friday(scenario)
+
+
+def test_no_then_yes_after_reopening_never_returns_the_order():
+    async def scenario(web, fake, said, chat):
+        await book_and_reopen(web, said)
+        sent = len(fake.posts())
+        for text in ("no", "yes"):
+            assert "return" not in (await said(text)).lower()
+            assert len(fake.posts()) == sent and booked(fake) == [MONDAY]
+        assert fake.shipment["next_attempt"] == {"date": "2026-12-28", "slot": "evening"}
+
+    friday(scenario)
+
+
+def test_a_return_asked_for_after_reopening_is_still_confirmed_first():
+    async def scenario(web, fake, said, chat):
+        await book_and_reopen(web, said)
+        asked = await said("please return it")
+        assert "return" in asked.lower() and "?" in asked and len(fake.posts()) == 1
+        await said("yes")
+        assert fake.shipment["status"] == "RTO_CONFIRMED"
+
+    friday(scenario)
+
+
+def test_an_offer_made_before_reopening_is_forgotten():
+    async def scenario(web, fake, said, chat):
+        await said("monday evening")
+        await said("yes")
+        await said("actually tuesday")  # we offer Saturday instead
+        await reopen(web)
+        assert "Sat 26 Dec" not in await said("yes")
+        assert booked(fake) == [MONDAY] and len(fake.posts()) == 1
+
+    friday(scenario)
+
+
+@pytest.mark.parametrize("language, expected", [
+    ("en", "Your delivery is already booked for Mon 28 Dec, evening."),
+    ("hi", "आपकी डिलीवरी पहले से सोमवार 28 दिसंबर, शाम के लिए बुक है।"),
+    ("ta", None), ("hinglish", None)])
+def test_the_reopened_chat_speaks_the_chats_language(language, expected):
+    async def scenario(web, fake, said, chat):
+        await said("monday evening")
+        await said("yes")
+        await rows("UPDATE conversations SET language = $1", language)
+        first = await reopen(web)
+        wanted = expected or render_pair("already_booked", set(), language,
+                                         day=date(2026, 12, 28), slot="evening")[0]
+        assert first == wanted, first
+
+    friday(scenario)
+
+
+def test_a_booking_still_being_sent_is_reported_instead_of_the_opening():
+    async def scenario(web, fake, said, chat):
+        await said("monday evening")
+        fake.post_faults = ["500"] * 10
+        await said("yes")
+        assert await statuses() == ["unknown"]
+        before, sent = await state(), len(fake.posts())
+        first = await reopen(web)
+        assert first == render_pair("processing", set(), "en",
+                                    day=date(2026, 12, 28), slot="evening")[0], first
+        assert before == "writing" == await state() and len(fake.posts()) == sent
+
+    friday(scenario)
+
+
+@pytest.mark.parametrize("reason, expected_state", [
+    ("CUSTOMER_NOT_REACHABLE", "waiting_for_customer"),
+    ("ADDRESS_ISSUE", "collecting_details")])
+def test_an_order_with_no_booking_gets_the_same_opening(reason, expected_state):
+    async def scenario():
+        fake = fake_for(reason)
+        async with server(fake, now=FRIDAY_NIGHT) as web:
+            first = await reopen(web)
+            assert first == render_pair(f"opening_{reason}", set(), "en", awb=AWB)[0]
+            assert await reopen(web) == first and await state() == expected_state
+
+    run(scenario())
+
+
+def test_reopening_while_sending_drops_an_unanswered_return_question():
+    async def scenario(web, fake, said, chat):
+        await said("monday evening")
+        fake.post_faults = ["500"] * 10
+        await said("yes")
+        assert "?" in await said("please return it") and await state() == "confirming"
+        assert "still being processed" in await reopen(web) and await state() == "writing"
+        assert await said("yes") == (
+            "We are still processing Mon 28 Dec, evening. It is not confirmed yet.")
+
+        fake.post_faults = []  # the TMS recovers
+        await web.chats.finish_due_writes()
+        assert await statuses() == ["confirmed"] and booked(fake) == [MONDAY]
+        assert await state() == "resolved"
+
+    friday(scenario)
+
+
+def test_reopening_a_booked_chat_that_is_with_our_team_keeps_it_there():
+    async def scenario(web, fake, said, chat):
+        await book_and_reopen(web, said)
+        await said("no")
+        assert await state() == "needs_ops"
+        sent = len(fake.posts())
+        assert await reopen(web) == "Your delivery is already booked for Mon 28 Dec, evening."
+        assert await state() == "needs_ops"
+        assert len(fake.posts()) == sent and booked(fake) == [MONDAY]
+
+    friday(scenario)
+
+
+def test_reopening_while_sending_keeps_a_chat_that_is_with_our_team():
+    async def scenario(web, fake, said, chat):
+        await said("monday evening")
+        fake.post_faults = ["500"] * 10
+        await said("yes")
+        await said("can I talk to a person?")
+        await said("can I talk to a person?")
+        assert await state() == "needs_ops"
+        sent = len(fake.posts())
+        assert "still being processed" in await reopen(web)
+        assert await state() == "needs_ops" and len(fake.posts()) == sent
 
     friday(scenario)

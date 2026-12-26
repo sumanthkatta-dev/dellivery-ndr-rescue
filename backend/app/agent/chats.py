@@ -140,14 +140,31 @@ class Chats:
                 await self._update(chat_id, state="opted_out", opted_out_at=self.now())
                 return chat_id, []
             reason = chat["reason_code"]
-            about_address = reason == "ADDRESS_ISSUE"
-            await self._update(
-                chat_id, state="collecting_details" if about_address else "waiting_for_customer",
-                draft_date=None, draft_slot=None, unclear_count=0,
-                **{**NO_DRAFT, "draft_action": "address_update" if about_address else None})
+            latest = await self._latest_decision(chat_id)
+            sending = any(w["status"] in writes.UNFINISHED for w in latest)
+            standing = await self._standing(chat_id, self.now())
             await add_event(self.pool, chat_id, "conversation_opened", reason)
-            known = f"opening_{reason}"
-            reply = await self._say(chat_id, known if known in TEXTS else "opening", awb=awb)
+            # A booked order, or one with a choice on its way, is not asked for a day again:
+            # "no" to that opening could turn the booking into a return. An unanswered question
+            # is dropped, so a later "yes" cannot confirm it. A chat with our team stays there.
+            if sending or standing:
+                day, slot = standing or (None, None)
+                state = "writing" if sending else "resolved"
+                await self._update(
+                    chat_id, state="needs_ops" if chat["state"] == "needs_ops" else state,
+                    draft_date=day, draft_slot=slot, offer_date=None, offer_slot=None,
+                    unclear_count=0, **NO_DRAFT)
+                reply = await (self._report(chat_id, latest) if sending else
+                               self._say(chat_id, "already_booked", day=day, slot=slot))
+            else:
+                about_address = reason == "ADDRESS_ISSUE"
+                await self._update(
+                    chat_id,
+                    state="collecting_details" if about_address else "waiting_for_customer",
+                    draft_date=None, draft_slot=None, unclear_count=0,
+                    **{**NO_DRAFT, "draft_action": "address_update" if about_address else None})
+                known = f"opening_{reason}"
+                reply = await self._say(chat_id, known if known in TEXTS else "opening", awb=awb)
             await self._record(chat_id, "agent", reply)
             return chat_id, [reply]
 
