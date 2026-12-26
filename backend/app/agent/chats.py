@@ -20,6 +20,8 @@ from app.tms.errors import TmsError
 from . import complaints, language, questions
 from .assist import assist
 from .dates import SLOTS, SUNDAY, open_days, open_slots
+from .doubt import maybe_yes
+from .local_reader import command_yes
 from .reader import Reader, Reading
 from .stop import is_opt_out
 from .templates import (TEXTS, Address, Missing, OutOfWordings, PartDay, SlotNot, Summary,
@@ -324,6 +326,12 @@ class Chats:
             self.reader, text, now.date(), collecting=collecting,
             only_landmark_missing=collecting and missing_parts(chat) == ["landmark"])
         own = reading  # what our code read in their words, before any AI
+        # Waiting for a yes to a booking, address or online payment. A return needs a real yes.
+        asking = (state == "confirming" and chat["draft_action"] != "rto" and not complaint.kinds
+                  and not topics and not found
+                  and not (own.action or own.far_day or own.rejected_days or own.rejected_slots))
+        if asking and command_yes(said):
+            reading = replace(reading, soft_yes=True)
         # A complaint with nothing else to act on needs no AI: we know what to say.
         helped = await assist(
             None if complaint.kinds and not reading.understood else self.ai, said, reading, found, topics, now.date(), question_text=text,
@@ -332,6 +340,9 @@ class Chats:
             name=self.keys.decrypt(chat["name_encrypted"]) if chat["name_encrypted"] else None)
         await self._log_ai(chat_id, helped.calls)
         reading, topics = helped.reading, helped.topics
+        if (asking and helped.agreed and maybe_yes(said)
+                and not (own.discount or own.off_topic or own.abusive)):
+            reading = replace(reading, soft_yes=True)
         # Only their own words bring back what they ruled out, never the AI's guess.
         if reading.slot in chat["refused_slots"] and own.slot != reading.slot:
             reading = replace(reading, slot=None)

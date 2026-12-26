@@ -47,6 +47,15 @@ PHRASES = [english.RTO, english.PREPAID, english.ADDRESS_OK, english.ADDRESS, en
 BARE = set("no nope nah nahi nahin nhi नहीं नही இல்லை இல்ல ji जी sorry thanks".split())
 
 
+def maybe_yes(text: str) -> bool:
+    """A yes word among words we do not know ("ha akr"), with nothing that could turn it round.
+    It counts only if the AI says yes as well."""
+    said = set(local.words(text))
+    return ("?" not in text and bool(said & local.AGREE_WORDS)
+            and not said & (NEGATIVE | CONDITION | {"par", "पर", "later", "kya", "क्या"})
+            and not TAMIL_NEGATIVE.search(text))
+
+
 def unsure(text: str, today: date) -> bool:
     """True if something in the message may change its meaning and the code cannot tell how."""
     text = text.lower().replace("’", "'").replace("बजे", "baje").replace("மணிக்கு", "baje")

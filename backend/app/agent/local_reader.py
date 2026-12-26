@@ -97,6 +97,20 @@ NEXT_WEEK = re.compile(r"(?<!\S)(?:(?:agle|next)\s+(?:hafte|week|mahine)|अग�
                        r"|அடுத்த\s+(?:வார|மாத)\S*)")
 LET_IT_BE = re.compile(r"(?<!\S)(?:rehne\s+do|रहने\s+दो|रहने\s+दीजिए)(?!\S)")
 
+# A yes given as an order, "haan book kar do". Only for chats.py, while we wait for "Is that
+# right?" about a booking, address or online payment. Send words are left out on purpose.
+AGREE_WORDS = YES_WORDS | {"chalega", "perfect", "done"}
+DO_WORDS = set("kar karo kardo kardio kr krdo कर करो कीजिए பண்ணுங்க செய்யுங்க".split())
+WITH_THEM = set("""book lock final confirm do dijiye wahi yahi hai h bhai bhaiya yaar please plz
+sir madam बुक दो दीजिए है भाई புக்""".split())
+
+
+def command_yes(text: str) -> bool:
+    """Every word is agreement, "do it" or harmless, and at least one of the first two."""
+    said = words(text)
+    return ("?" not in text and "👎" not in text and any(w in AGREE_WORDS | DO_WORDS for w in said)
+            and all(w in AGREE_WORDS | DO_WORDS | WITH_THEM for w in said))
+
 
 def words(text: str) -> list[str]:
     """Split on spaces and punctuation. Python's \\b does not work with Hindi or Tamil."""

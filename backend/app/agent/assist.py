@@ -24,6 +24,7 @@ class Assisted:
     failed: bool = False  # the AI was needed and gave nothing: ask, do not act on half a reading
     calls: tuple = ()
     by: str = "code"  # who read it: code, Gemini or both
+    agreed: bool = False  # the AI heard a plain yes: it counts only beside a yes word of ours
 
 
 def asks_something_unknown(text: str, topics: list) -> bool:
@@ -113,4 +114,7 @@ async def assist(ai, text: str, reading: Reading, found: address.Found, topics: 
     theirs = result.reading.understood or result.topics
     mine = reading.understood or topics or reading.discount or reading.off_topic or reading.abusive
     by = "code" if not theirs else "both" if mine else "Gemini"
-    return Assisted(merged, topics + extra, calls=tuple(calls), by=by)
+    said = result.reading
+    agreed = said.yes and not (result.depends or result.topics or said.action or said.far_day
+                               or said.rejected_days or said.rejected_slots)
+    return Assisted(merged, topics + extra, calls=tuple(calls), by=by, agreed=agreed)
