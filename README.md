@@ -16,7 +16,7 @@ The demo login sees only chats made with our own sandbox key, and can act only o
 
 ### Two minutes
 
-1. Press **Test chat**. Pick "Not reachable", language "Hinglish", any city, then **Start test chat**. The panel on the right is the customer's phone.
+1. Press **Test chat**. Pick "Not reachable", language "Hinglish", any city, then **Start test chat**. The panel on the right is the customer's phone. A test chat needs the sandbox TMS to create an order, so while the sandbox is down it shows "The delivery system is not answering".
 2. Type `delivery boy ne call hi nahi kiya, bahut bekar service hai`. The agent apologises and asks for a day. The chat is marked "Customer disputes the reason".
 3. Type `kal shaam ko`, then `haan`. It confirms first, then books in the sandbox TMS. If tomorrow is a Sunday, type `monday shaam ko`.
 4. Type `actually agle hafte` (next week). It cannot book that far, and says your booking still stands.
@@ -150,6 +150,11 @@ It is off unless the first three settings are present. If one cannot be read, no
 | `NEEDS_OPS_AFTER_MINUTES` | silence after the reminder before our team gets it | 60 |
 | `QUIET_FROM_HOUR` | no messages from this hour, IST | 21 |
 | `QUIET_UNTIL_HOUR` | until this hour, IST | 9 |
+
+### Proven on the live app, and not yet
+
+- **Proven (26 Dec 2026):** order `DLVSF94919C6` was held overnight, got its first message at 9:05 AM, one reminder at 10:07 and went to `needs_ops` at 11:08, with nobody touching it. Three more pilot orders did the same.
+- **Not proven yet:** contacting a customer within 30 minutes of a daytime failure. Since about 3:50 PM on 26 Dec the sandbox TMS returns 500 for `POST /v1/sandbox/ndr` and `POST /v1/sandbox/tenants`, the calls that create test data. Reads still work. AccioJob has been told.
 
 ## Deploy
 
