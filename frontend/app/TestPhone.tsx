@@ -1,11 +1,16 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, Fragment, useEffect, useRef, useState } from "react";
 import { LANGUAGES, REASONS } from "../lib/labels";
 import { post } from "../lib/post";
 import type { ChatDetail } from "../lib/types";
 
 const CITIES = ["Mumbai", "Delhi", "Bengaluru", "Chennai", "Hyderabad", "Pune", "Jaipur"];
+const FROM = { agent: "Automated assistant", human: "Support team" };
+
+/** A message on its way. after: the newest message id when it was sent. posted: the chat as it
+ *  was on screen when the server answered, so the next read of it can be told apart. */
+type Sent = { chat: string; text: string; after: number; posted: ChatDetail | null | false };
 
 /** The customer's side of a test chat: only what a customer would see. */
 export function TestPhone({ detail, onCreated, onSent }: {
@@ -18,15 +23,29 @@ export function TestPhone({ detail, onCreated, onSent }: {
   const [starting, setStarting] = useState(false);
   const [text, setText] = useState("");
   const [sending, setSending] = useState("");
+  const [sent, setSent] = useState<Sent | null>(null);
+  const shown = useRef(detail);  // the newest detail, for use after an await
+  shown.current = detail;
   const [error, setError] = useState("");
   const [askNew, setAskNew] = useState(false);
   const request = useRef("");  // one id per new chat, so a double click makes one order
   const screen = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
 
+  // The server answers before the page has read the reply, so what is on screen follows the
+  // chat's messages, not the request.
+  const mine = sent && test && sent.chat === test.chat.id ? sent : null;
+  const newer = mine ? test!.messages.filter((m) => m.id > mine.after) : [];
+  const readSince = !!mine && mine.posted !== false && detail !== mine.posted;
+  const pending = mine && !readSince && !newer.some((m) => m.sender === "customer")
+    ? mine.text : "";
+  const typing = !!mine && !readSince && !newer.some((m) => m.sender !== "customer")
+    && test!.chat.owner !== "human" && test!.chat.state !== "needs_ops"
+    && test!.chat.state !== "opted_out" && !test!.chat.opted_out;
+
   useEffect(() => {
     if (atBottom.current && screen.current) screen.current.scrollTop = screen.current.scrollHeight;
-  }, [test?.messages.length, sending]);
+  }, [test?.messages.length, pending, typing]);
 
   async function start(event: FormEvent) {
     event.preventDefault();
@@ -48,10 +67,17 @@ export function TestPhone({ detail, onCreated, onSent }: {
     setSending(said);
     setError("");
     atBottom.current = true;
-    const { error } = await post(`chats/${test.chat.id}/customer`, { text: said });
+    const id = test.chat.id;
+    setSent({ chat: id, text: said, after: test.messages.at(-1)?.id ?? 0, posted: false });
+    const { error } = await post(`chats/${id}/customer`, { text: said });
     setSending("");
-    if (error) setError(error);
-    else setText("");
+    if (error) {
+      setSent(null);
+      setError(error);
+    } else {
+      setSent((old) => old && { ...old, posted: shown.current });
+      setText("");
+    }
     onSent();
   }
 
@@ -93,12 +119,18 @@ export function TestPhone({ detail, onCreated, onSent }: {
               const el = e.currentTarget;
               atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
             }}>
-              {test.messages.map((m) => (
-                <p key={m.id} className={m.sender === "customer" ? "sms out" : "sms in"}>{m.text}</p>
+              {test.messages.map((m, i) => (
+                <Fragment key={m.id}>
+                  {m.sender !== "customer" && m.sender !== test.messages[i - 1]?.sender
+                    && <p className="sms-from">{FROM[m.sender]}</p>}
+                  <p className={m.sender === "customer" ? "sms out" : "sms in"}>{m.text}</p>
+                </Fragment>
               ))}
-              {sending && !test.messages.some((m) => m.sender === "customer" && m.text === sending)
-                && <p className="sms out pending">{sending}</p>}
+              {pending && <p className="sms out pending">{pending}</p>}
+              {typing && <p className="sms in typing" aria-hidden="true"><i /><i /><i /></p>}
             </div>
+            {/* Always here: a status that appears with its text already in it may not be read. */}
+            <span className="sr-only" role="status">{typing ? "Assistant is typing" : ""}</span>
             <form className="reply" onSubmit={send}>
               <input value={text} onChange={(e) => setText(e.target.value)} maxLength={500}
                 aria-label="Message as the customer" placeholder="Type as the customer" />
