@@ -21,7 +21,7 @@ from . import complaints, language, questions
 from .assist import assist
 from .dates import SLOTS, SUNDAY, open_days, open_slots
 from .doubt import maybe_yes
-from .local_reader import command_yes
+from .local_reader import command_yes, without_choice
 from .reader import Reader, Reading
 from .stop import is_opt_out
 from .templates import (TEXTS, Address, Missing, OutOfWordings, PartDay, SlotNot, Summary,
@@ -330,7 +330,8 @@ class Chats:
         asking = (state == "confirming" and chat["draft_action"] != "rto" and not complaint.kinds
                   and not topics and not found
                   and not (own.action or own.far_day or own.rejected_days or own.rejected_slots))
-        if asking and command_yes(said):
+        if asking and command_yes(without_choice(said, chat["draft_date"], chat["draft_slot"],
+                                                 now.date())):
             reading = replace(reading, soft_yes=True)
         # A complaint with nothing else to act on needs no AI: we know what to say.
         helped = await assist(

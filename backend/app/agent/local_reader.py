@@ -112,6 +112,34 @@ def command_yes(text: str) -> bool:
             and all(w in AGREE_WORDS | DO_WORDS | WITH_THEM for w in said))
 
 
+# "tuesday ko", "subah ke liye": they only tie a day or slot to the order.
+JOINING = re.compile(r"(?<!\S)(?:ke\s+liye|के\s+लिए|ko|को|for|on)(?!\S)")
+
+
+def without_choice(text: str, day: date | None, slot: str | None, today: date) -> str:
+    """text without the words that repeat the day and slot we asked about, for command_yes to
+    judge what is left. If any word names another day, date or time, text comes back as it was."""
+    if "?" in text or "👎" in text:  # splitting into words would lose these
+        return text
+    rules = LocalRules()
+    said, dated, unusable = rules._date(" ".join(words(text)), today)
+    clock = TIME.search(said)
+    said, timed, refused = rules._clock(said)
+    if unusable or dated not in (None, day) or (clock and (refused or timed != slot)):
+        return text
+    tokens, rest, i = said.split(), [], 0
+    while i < len(tokens):  # every one of them: _times would keep only the first of two
+        found = rules._time_word(tokens, i, today)
+        if not found:
+            rest.append(tokens[i])
+            i += 1
+        elif found[1] == (day if found[0] == "day" else slot):
+            i += found[2]
+        else:
+            return text
+    return JOINING.sub(" ", " ".join(rest))
+
+
 def words(text: str) -> list[str]:
     """Split on spaces and punctuation. Python's \\b does not work with Hindi or Tamil."""
     # Emoji go: "theek hai 👍" is a yes. (So and Sk are symbols; Hindi vowel signs are not.)

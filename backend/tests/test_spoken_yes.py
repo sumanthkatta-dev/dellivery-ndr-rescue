@@ -158,3 +158,60 @@ def test_the_live_chat_changes_monday_to_tuesday():
         assert fake.shipment["next_attempt"] == {"date": "2026-12-29", "slot": "evening"}
 
     talk(scenario, now=SATURDAY, ai=gemini.reader())
+
+
+# ---------- a yes that repeats the day and slot we asked about ----------
+
+SUNDAY = datetime(2026, 12, 27, 12, 0, tzinfo=IST)  # "kal" is Monday 28, "parso" Tuesday 29
+TUE_MORNING = ("2026-12-29", "morning")
+
+SAYS_THE_SAME = [
+    "haan Tue 29 Dec subah book kardo", "haan tuesday ko book kar do", "haan subah book kardo",
+    "tuesday subah book kar do", "haan parso subah book kar do", "ok tue subah final karo",
+    "haan tuesday subah ke liye book kar do", "haan 29 dec ko book kardo",
+    "हाँ मंगलवार सुबह बुक कर दो", "ஆமா செவ்வாய் காலை புக் பண்ணுங்க"]
+NOT_THE_SAME = [
+    "haan monday subah book kardo", "haan tuesday shaam book kardo", "haan kal book kardo",
+    "haan 30 dec subah book kardo", "haan tuesday 6 baje book kardo",
+    "haan tuesday ya monday book kardo", "haan tuesday subah nahi", "kya tuesday subah book kardo",
+    "tuesday subah book kar do?", "haan tuesday subah wapas kar do",
+    "tuesday subah return kar do", "tuesday subah",
+    # a second day or slot must not be dropped along with the first
+    "haan monday 29 dec book kardo", "haan subah ya shaam book kardo",
+    "haan 29 dec ya 30 dec book kardo"]
+
+
+def after_tuesday_morning(text):
+    """The bookings after we asked "Tue 29 Dec, morning. Is that right?" and they sent text."""
+    seen = []
+
+    async def scenario(fake, said):
+        assert "Tue 29 Dec, morning. Is that right?" in await said("tuesday morning")
+        await said(text)
+        seen.extend(booked(fake))
+
+    talk(scenario, now=SUNDAY)
+    return seen
+
+
+@pytest.mark.parametrize("text", SAYS_THE_SAME)
+def test_a_yes_naming_the_same_day_and_slot_books_once(text):
+    assert after_tuesday_morning(text) == [TUE_MORNING]
+
+
+@pytest.mark.parametrize("text", NOT_THE_SAME)
+def test_anything_else_beside_the_day_and_slot_books_nothing(text):
+    assert after_tuesday_morning(text) == []
+
+
+def test_the_chat_that_looped():
+    first = {"day": "2026-12-29", "slot": "morning", "rejected_days": ["2026-12-28"]}
+
+    async def scenario(fake, said):
+        assert "Tue 29 Dec" in await said("Kal shaam ko mat aana, parso subah bhej do")
+        await said("Order late ho gaya, 100 rupees discount do ya refund kardo tabhi lunga.")
+        assert booked(fake) == []
+        assert "book hai" in await said("haan Tue 29 Dec subah book kardo")
+        assert booked(fake) == [TUE_MORNING]
+
+    talk(scenario, now=SUNDAY, ai=FakeGemini(first, {}).reader())  # it says nothing after the first
