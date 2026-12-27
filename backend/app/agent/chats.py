@@ -21,7 +21,8 @@ from . import complaints, language, questions
 from .assist import assist
 from .dates import SLOTS, SUNDAY, open_days, open_slots
 from .doubt import maybe_yes
-from .local_reader import command_yes, short_yes, without_choice
+from .local_reader import (command_yes, short_yes, stop_asking, without_choice,
+                           without_stop_asking)
 from .reader import Reader, Reading
 from .stop import is_opt_out
 from .templates import (TEXTS, Address, Missing, OutOfWordings, PartDay, SlotNot, Summary,
@@ -52,6 +53,15 @@ DISPUTE_LABEL = "Customer disputes the reason"
 FLAGS = {"damaged": "Product reported damaged", "rude": "Rudeness reported"}
 NO_DRAFT = {"draft_action": None, "draft_house": None, "draft_landmark": None,
             "draft_pincode": None, "draft_not_date": None}
+
+# Texts that ask when to deliver. Confirm, address and "delivery or return?" are not here.
+ASKS_WHEN = {"ask_both", "ask_both_from", "ask_day", "ask_slot", "which_day", "need_slot",
+             "bad_day", "bad_slot", "sunday", "sunday_slot", "ask_pay_or_slot", "remind_slot",
+             "remind_day", "remind_time", "remind_pay"}
+
+
+class AskedEnough(OutOfWordings):
+    """We have asked when twice with nothing to show for it, or were told to stop."""
 
 
 def understood(reading: Reading, topics: list) -> dict:
@@ -94,6 +104,8 @@ class Chats:
         self._human: set[uuid.UUID] = set()  # a person took over: a waiting write must not leave
         # Per chat: {reply part: the same in English}, until the reply is stored.
         self._english: defaultdict[uuid.UUID, dict] = defaultdict(dict)
+        # Day or slot questions composed but not yet stored: one counts only once it is sent.
+        self._asking: defaultdict[uuid.UUID, set] = defaultdict(set)
 
     # ---------- the two things the eval endpoints do ----------
 
@@ -193,10 +205,14 @@ class Chats:
             waiting = await self._from_people(chat_id, message_id)
             if (await self._chat(chat_id))["owner"] == "human":
                 await self._note(message_id, {}, "Not read: a person is handling this chat")
+                if stop_asking(text):  # still holds after the chat is returned to the agent
+                    await add_event(self.pool, chat_id, "asked_to_stop_asking")
                 return waiting
             notice = await self._take_notice(chat_id)
             try:
                 reply = await self._reply(await self._chat(chat_id), text, message_id)
+            except AskedEnough:  # nothing left to say without asking again
+                reply = await self._hand_over(chat_id, drop_unsent=False)
             except OutOfWordings:  # we have asked this in every way we know
                 reply = await self._hand_over(chat_id)
             if (await self._chat(chat_id))["opted_out_at"]:
@@ -322,9 +338,19 @@ class Chats:
         complaint = complaints.find(text)
         said = text = complaint.rest
         topics, text = questions.find(text)
+        stopping = stop_asking(text)
+        if stopping:
+            text = said = without_stop_asking(text)
         reading, found = await understand(
             self.reader, text, now.date(), collecting=collecting,
             only_landmark_missing=collecting and missing_parts(chat) == ["landmark"])
+        if stopping:
+            await add_event(self.pool, chat_id, "asked_to_stop_asking")
+            # Only a clear return, or a day with a slot, is still acted on, as our code read it.
+            if not (reading.action == "rto" or (reading.day and reading.slot)):
+                await self._note(message_id, {"request": "stop_asking"}, "code")
+                reply = [await self._hand_over(chat_id, drop_unsent=False)]
+                return " ".join(reply + await self._booking_stands(chat_id))
         if state == "confirming" and not complaint.kinds and short_yes(said):  # the whole reply
             reading, found = Reading(yes=True), address.Found()
         own = reading  # what our code read in their words, before any AI
@@ -337,7 +363,7 @@ class Chats:
             reading = replace(reading, soft_yes=True)
         # A complaint with nothing else to act on needs no AI: we know what to say.
         helped = await assist(
-            None if complaint.kinds and not reading.understood else self.ai, said, reading, found, topics, now.date(), question_text=text,
+            None if stopping or (complaint.kinds and not reading.understood) else self.ai, said, reading, found, topics, now.date(), question_text=text,
             collecting=collecting, confirming=state == "confirming",
             asked=self._asked_about(chat), awb=chat["awb"],
             name=self.keys.decrypt(chat["name_encrypted"]) if chat["name_encrypted"] else None)
@@ -362,6 +388,8 @@ class Chats:
             if not (reading.understood or topics or complaint.kinds or reading.discount
                     or reading.off_topic or reading.abusive):
                 return await self._question(chat)
+        if not helped.failed:
+            await self._note_progress(chat, reading, found, stopping=stopping)
         if complaint.kinds:
             return await self._complaint(chat, complaint, reading, found, topics, now, latest)
         # Two days named and neither picked, by us or by the AI.
@@ -408,12 +436,40 @@ class Chats:
         if content:
             try:
                 rest = await self._respond(chat, reading, found, now, latest, asked=True)
+            except AskedEnough:  # their question is answered: ask nothing
+                rest = None
             except OutOfWordings:  # keep the answer, then hand over
                 rest = await self._hand_over(chat_id)
         else:
             rest = await self._still_needed(chat_id)
         rest = await self._after_person(chat_id, topics, rest)
         return f"{answers} {rest}" if rest else answers
+
+    async def _note_progress(self, chat, reading: Reading, found: address.Found, *,
+                             stopping: bool) -> None:
+        """A day or slot, given or newly ruled out, or a choice of address, payment or return:
+        the count starts again. So does the first "yes", "ok" or "I want it", once.
+        stopping: this message also told us to stop asking, so its day must not lift that."""
+        state = chat["state"]
+        opening = state == "waiting_for_customer"
+        refused = chat["reason_code"] == "CUSTOMER_REFUSED"  # we asked "deliver or return?"
+        choice = (reading.action in ("rto", "prepaid", "address_update") or found
+                  or (state == "confirming" and reading.yes)
+                  or (reading.wants and ((opening and refused) or chat["draft_action"] == "rto"))
+                  or (reading.no and opening
+                      and chat["reason_code"] in ("CUSTOMER_REFUSED", "CUSTOMER_NOT_REACHABLE")))
+        gave_time = reading.day or reading.far_day or reading.slot or len(reading.other_days) > 1
+        ruled_out = (reading.rejected_days - set(chat["refused_days"])
+                     or reading.rejected_slots - set(chat["refused_slots"]))
+        if gave_time and not stopping:
+            await add_event(self.pool, chat["id"], "gave_time")
+        elif choice or ruled_out or gave_time:
+            await add_event(self.pool, chat["id"], "gave_choice")
+        if (reading.yes or reading.soft_yes or reading.wants) and not await self.pool.fetchval(
+                "SELECT 1 FROM timeline_events WHERE conversation_id = $1 AND event = 'agreed' "
+                "AND id > COALESCE((SELECT max(id) FROM timeline_events WHERE conversation_id = $1 "
+                "AND event = 'conversation_opened'), 0)", chat["id"]):
+            await add_event(self.pool, chat["id"], "agreed")
 
     async def _after_person(self, chat_id, topics: list, rest: str | None) -> str | None:
         """Someone who asked for a person is not then asked for a day or slot. A yes we are
@@ -513,8 +569,10 @@ class Chats:
                 return " ".join(said)
         chat = await self._chat(chat_id)
         try:
-            if offer:
+            if offer and not await self._asked_enough(chat_id):
                 rest = await self._say(chat_id, "no_discount")
+            elif offer:
+                rest = await self._say(chat_id, "no_discount_note")
             elif reading.understood or found:
                 rest = await self._respond(chat, reading, found, now, latest, asked=bool(topics))
             elif state == "needs_ops":
@@ -523,6 +581,8 @@ class Chats:
                 rest = await self._report(chat_id, latest)
             else:
                 rest = await self._question(chat)
+        except AskedEnough:  # the sorry and the answer go out alone
+            rest = None if reading.understood or topics else await self._hand_over(chat_id)
         except OutOfWordings:
             rest = await self._hand_over(chat_id)
         rest = await self._after_person(chat_id, topics, rest)
@@ -803,11 +863,16 @@ class Chats:
         request = bool(wants_a_time or reading.action or reading.wants or reading.address_ok)
 
         if reading.discount and not request:  # asking for money back is asking for something
-            return await self._say(chat_id, "no_discount")
+            asks_which = not await self._asked_enough(chat_id)  # "a new day or a return?"
+            return await self._say(chat_id, "no_discount" if asks_which else "no_discount_note")
         if reading.abusive and not (request or reading.yes or reading.no):
             return await self._close_politely(chat_id)
         if reading.off_topic and not (request or reading.yes or reading.no):
-            return f"{await self._say(chat_id, 'off_topic')} {await self._question(chat)}"
+            said = await self._say(chat_id, "off_topic")
+            try:
+                return f"{said} {await self._question(chat)}"
+            except AskedEnough:
+                return said
         if state == "needs_ops" and not (reading.day or reading.slot or reading.action
                                          or reading.wants):
             return None
@@ -1149,7 +1214,10 @@ class Chats:
         chat = await self._chat(chat_id)
         saved = await self._say(chat_id, SAVED[action])
         if chat["state"] != "resolved":  # "resolved" means the TMS shows a booked delivery
-            return await self._say(chat_id, "need_slot", saved=saved)
+            try:
+                return await self._say(chat_id, "need_slot", saved=saved)
+            except AskedEnough:  # saved, but we may not ask when: a person arranges it
+                return f"{saved} {await self._hand_over(chat_id, drop_unsent=False)}"
         client = await self._client(chat_id)
         try:
             booked = (await client.get_shipment(chat["awb"], timeout=5.0)).next_attempt if client \
@@ -1357,31 +1425,49 @@ class Chats:
             "WHERE conversation_id = $1 AND event = 'conversation_opened'), '-infinity')", chat_id)
         return {row["text"] for row in rows}
 
+    async def _asked_enough(self, chat_id) -> bool:
+        """Two day or slot questions since their last choice, or told to stop since their last
+        day or slot. Read from the timeline, so a hand back to the agent resets neither."""
+        return await self.pool.fetchval(
+            "WITH seen AS (SELECT event, id FROM timeline_events WHERE conversation_id = $1) "
+            "SELECT count(*) FILTER (WHERE event = 'asked_when' AND id > COALESCE((SELECT max(id) "
+            "FROM seen WHERE event IN ('gave_time', 'gave_choice', 'agreed', 'conversation_opened')), 0)) "
+            ">= 2 OR COALESCE(max(id) FILTER (WHERE event = 'asked_to_stop_asking'), 0) > "
+            "COALESCE(max(id) FILTER (WHERE event = 'gave_time'), 0) FROM seen", chat_id)
+
     async def _say(self, chat_id, template: str, **values) -> str:
+        if template in ASKS_WHEN and await self._asked_enough(chat_id):
+            raise AskedEnough(template)
         spoken = (await self._chat(chat_id))["language"] or "en"
         said, english = render_pair(template, await self._said_before(chat_id), spoken, **values)
         if said != english:
             self._english[chat_id][said] = english
+        if template in ASKS_WHEN:
+            self._asking[chat_id].add(said)
         return said
 
     async def _record(self, chat_id, sender: str, text: str, *, if_agent: bool = False,
                       db=None, author: str | None = None) -> int | None:
         """if_agent: store it only while the agent owns the chat; None if a person took it.
         db: a connection, to store it as part of that connection's transaction."""
-        english = None
+        english, asking = None, set()
         if sender == "agent":
+            asking = self._asking.pop(chat_id, set())
             parts = self._english.pop(chat_id, {})
             translated = text
             # Longest first, twice: a saved sentence can sit inside another one.
             for said in sorted(parts, key=len, reverse=True) * 2:
                 translated = translated.replace(said, parts[said])
             english = translated if translated != text else None
-        return await (db or self.pool).fetchval(
+        message_id = await (db or self.pool).fetchval(
             "WITH chat AS (SELECT id FROM conversations WHERE id = $1 "
             "AND (NOT $5 OR owner = 'agent') FOR UPDATE) "
             "INSERT INTO messages (conversation_id, sender, text, english, author) "
             "SELECT id, $2, $3, $4, $6 FROM chat RETURNING id", chat_id, sender, text, english,
             if_agent, author)
+        if message_id and any(question in text for question in asking):
+            await add_event(db or self.pool, chat_id, "asked_when")
+        return message_id
 
     async def _note(self, message_id: int, fields: dict, read_by: str) -> None:
         await self.pool.execute("UPDATE messages SET understood = $2, read_by = $3 WHERE id = $1",

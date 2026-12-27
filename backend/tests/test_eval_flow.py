@@ -102,8 +102,10 @@ def test_happy_path():
         assert await statuses() == ["confirmed"]
         senders = [r["sender"] for r in await rows("SELECT sender FROM messages ORDER BY id")]
         assert senders == ["agent", "customer", "agent", "customer", "agent", "customer", "agent"]
+        counting = ("asked_when", "gave_time", "gave_choice", "agreed")  # not shown in the console
         events = [r["event"] for r in await rows("SELECT event FROM timeline_events ORDER BY id")]
-        assert events == ["conversation_opened", "choice_confirmed", "write_confirmed"]
+        assert [e for e in events if e not in counting] == [
+            "conversation_opened", "choice_confirmed", "write_confirmed"]
 
     run(scenario())
 

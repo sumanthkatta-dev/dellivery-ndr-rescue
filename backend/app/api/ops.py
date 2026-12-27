@@ -238,7 +238,8 @@ async def chat(chat_id: str, request: Request, who: dict = Depends(session)) -> 
     messages = await of_chat("SELECT id, sender, author, text, english, understood, read_by, "
                              "created_at FROM messages WHERE conversation_id = $1 ORDER BY id")
     events = await of_chat("SELECT id, event, detail, created_at FROM timeline_events "
-                           "WHERE conversation_id = $1 ORDER BY id")
+                           "WHERE conversation_id = $1 AND event NOT IN "  # used to count only
+                           "('asked_when', 'gave_time', 'gave_choice', 'agreed') ORDER BY id")
     writes = (await _writes(pool, [wanted])).get(wanted, [])
     calls = await of_chat("SELECT id, model, result, input_tokens, output_tokens, cost_usd, ms "
                           "FROM ai_calls WHERE conversation_id = $1 ORDER BY id")

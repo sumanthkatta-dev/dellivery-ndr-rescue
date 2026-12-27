@@ -113,6 +113,30 @@ def short_yes(text: str) -> bool:
     return "?" not in text and "👎" not in text and " ".join(words(text)) in SHORT_YES
 
 
+# "dont ask again", "mat pucho". "guard se mat pucho" is about someone else.
+STOP_ASKING = re.compile(
+    r"\b(?:don'?t|do not) ask(?: me)? (?:again|this again)\b|\bstop asking\b"
+    r"|\b(?:don'?t|do not) ask me\b(?! (?:for|to|about)\b)"
+    r"|(?<!se )(?<!ko )\bmat (?:pu|poo)ch+(?:o|na|iye|ie)?\b"
+    r"|(?<!se )(?<!ko )\b(?:pu|poo)ch+(?:o|na|iye|ie)? mat\b"
+    r"|(?<!से )(?<!को )(?:मत पूछ|पूछो मत)"
+    r"|(?:கேட்காத(?:ீங்க|ீர்கள்|ே)|கேட்க வேண்டாம்)")
+# "stop asking about the return": what they name there is not a request for it.
+ABOUT = r"(?: about(?: (?:the|my|a))? \w+)?"
+TO_US = re.compile(r"\bmujh ?se |मुझ ?से ")  # "mujh se mat pucho" is said to us
+
+
+def without_stop_asking(text: str) -> str:
+    """What else they said. Its "mat" or "don't" must not turn the rest round."""
+    text = " ".join(text.lower().replace("’", "'").split())
+    return re.sub(f"(?:{STOP_ASKING.pattern}){ABOUT}", " ", TO_US.sub("", text))
+
+
+def stop_asking(text: str) -> bool:
+    text = " ".join(text.lower().replace("’", "'").split())
+    return bool(STOP_ASKING.search(TO_US.sub("", text)))
+
+
 def laughter(text: str) -> bool:
     """"ha ha" is not two yeses."""
     said = words(text)
