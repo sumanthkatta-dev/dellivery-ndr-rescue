@@ -10,7 +10,7 @@ flowchart LR
   end
   subgraph ours[Our system]
     subgraph vercel[Vercel]
-      WEB[Ops console, Next.js]
+      WEB[Ops console and eval pass-through, Next.js]
     end
     subgraph railway[Railway, one process]
       API[FastAPI: agent, eval and ops endpoints]
@@ -18,7 +18,8 @@ flowchart LR
     end
     DB[(Postgres on Railway)]
   end
-  C[Customer: eval endpoints or test chat] --> API
+  C[Customer: eval endpoints] -- "main address" --> WEB
+  C -- "or direct" --> API
   OPS[Ops person] --> WEB --> API
   API <--> DB
   W <--> DB
@@ -27,11 +28,11 @@ flowchart LR
   API -- "masked text only" --> GEM
 ```
 
-Vercel and Railway host our code, so they are third parties too. Chat text passes through Vercel on its way to the ops screen, with long phone numbers hidden.
+Vercel and Railway host our code, so they are third parties too. Chat text passes through Vercel on its way to the ops screen, with long phone numbers hidden. An eval call made to the Vercel address also passes through Vercel on its way to the backend, as typed and with its TMS key. Our code there only forwards it: it does not store or log it. A test chat is the customer side of the console, so it goes the same way as the ops screen.
 
 **Never leaves for Gemini:** phone numbers, addresses, pincodes, AWBs, the customer's name (as far as masking can tell; see the limits in the README). Nothing goes to Gemini while an address is being typed.
 
-**Never leaves our server at all:** TMS keys are stored encrypted and are never logged or shown. A phone number is kept only as a keyed hash and its last 2 digits.
+**TMS keys:** stored only on our backend, encrypted, and never logged or shown. A key leaves it only to call the TMS. On the way in, it can pass through Vercel (above). A phone number is kept only as a keyed hash and its last 2 digits.
 
 ## 2. One message, step by step
 

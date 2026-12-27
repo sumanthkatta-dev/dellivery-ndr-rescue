@@ -9,6 +9,7 @@ Built for India AI Open 2026. Dellivery is the fictional client in the brief.
 ## Try it
 
 - **Console:** https://dellivery-ndr-rescue-ashy.vercel.app
+- **Eval endpoints:** `https://dellivery-ndr-rescue-ashy.vercel.app/api/eval/conversations` (see [below](#eval-endpoints))
 - **Press "Try the demo"** on the login page. Or log in with any name (for example `sumanth`) and password `demo123`. This login is public.
 - **Server:** https://dellivery-ndr-rescue-production-48e11197.up.railway.app/health
 
@@ -35,7 +36,7 @@ The demo login sees only chats made with our own sandbox key, and can act only o
 | New day and slot, address, prepaid, return | Done | Each needs a "yes" |
 | One booking despite timeouts, 500s and retries | Done | Tested with a fake TMS that loses replies |
 | 30 TMS calls a minute | Done | Per key, in the server's memory |
-| STOP | Done | Covers the customer's phone number |
+| STOP | Done | For a real order it covers the customer's phone number. In an eval or test chat it covers only that chat |
 | Phone and address kept from the AI | Partly | Masking has known gaps, listed below |
 | Questions and complaints | Partly | Lists of phrases. New wording can be missed |
 | Ops console: chats, filters, take over, reply, mark as done, test chat | Done | No brand filter. Shows our own history, not the TMS timeline |
@@ -51,19 +52,21 @@ The rule: **the AI understands, our code decides.** Code reads the message first
 
 ## Eval endpoints
 
+Use the Vercel address. The same two paths also work directly on the backend, `https://dellivery-ndr-rescue-production-48e11197.up.railway.app`.
+
 ```bash
-curl -X POST https://dellivery-ndr-rescue-production-48e11197.up.railway.app/api/eval/conversations \
+curl -X POST https://dellivery-ndr-rescue-ashy.vercel.app/api/eval/conversations \
   -H "Content-Type: application/json" \
   -d '{"awb": "YOUR_AWB", "tms_api_key": "YOUR_SANDBOX_KEY"}'
 # {"conversation_id": "...", "messages": [{"text": "..."}]}
 
-curl -X POST https://dellivery-ndr-rescue-production-48e11197.up.railway.app/api/eval/conversations/CONVERSATION_ID/messages \
+curl -X POST https://dellivery-ndr-rescue-ashy.vercel.app/api/eval/conversations/CONVERSATION_ID/messages \
   -H "Content-Type: application/json" \
   -d '{"text": "kal shaam ko"}'
 # {"messages": [{"text": "..."}]}
 ```
 
-The key is stored encrypted with the chat and removed 24 hours after the last message. After a STOP, `messages` is empty.
+The key is stored encrypted with the chat and removed 24 hours after the last message. On the Vercel address the call, with its key, passes through Vercel to the backend. Our code there does not store or log it. After a STOP, `messages` is empty.
 
 ## Set up and test
 
@@ -97,7 +100,7 @@ Tests, samples and messy conversations run on 26 Dec 2026. Load check run on 25 
 - **Tests:** 1188 pass (pytest, real Postgres, fake TMS).
 - **The 300 sample chats:** 300 pass with code only, no AI. **This does not measure how well new messages are read: the rules were written after reading these samples.**
 - **Messy conversations** (`evals/messy.py`, fake TMS, no AI): 23 of 23 pass. They cover a "yes" with nothing asked, two "yes" at once, unclear dates, bad pincodes, a split address, emoji, a 2,000 character message, two languages, STOP and a takeover while a booking is being saved. We wrote these ourselves.
-- **Load** (`scripts/load_check.py`, live server, sandbox TMS, one run): 10 chats at once, 30 requests, no errors, slowest reply 0.9 s, 10 of 10 booked exactly once. This stayed inside the 30 TMS calls a minute. A bigger burst would have to queue, and was not tried.
+- **Load** (`scripts/load_check.py`, live server, sandbox TMS, one run): 10 chats at once, 30 requests, no errors, slowest reply 0.9 s, 10 of 10 booked exactly once. This stayed inside the 30 TMS calls a minute. A bigger burst has to queue: on 27 Dec, of 36 chat starts at once on one key, 27 were answered and 9 waited about 20 seconds and got a 503 "try again".
 
 The sample chats are private, so `evals/run_samples.py` needs a file that is not in the repo.
 
@@ -161,7 +164,7 @@ It is off unless the first three settings are present. If one cannot be read, no
 ## Deploy
 
 - Railway: builds `backend/Dockerfile`. Needs Postgres and `DATABASE_URL`, `EVAL_ENCRYPTION_KEY`, `ENABLE_EVAL_HOOKS=true`, `TMS_API_KEY`, `GEMINI_API_KEY`, `OPS_PASSWORD`, `DEMO_PASSWORD`. **One process only.**
-- Vercel: project root `frontend/`, `BACKEND_URL` set to the Railway address, and `DEMO_PASSWORD` the same as on Railway to show **Try the demo**.
+- Vercel: project root `frontend/`, `BACKEND_URL` set to the Railway address (the console and the eval endpoints both use it), and `DEMO_PASSWORD` the same as on Railway to show **Try the demo**.
 
 ## Known limits
 
