@@ -51,7 +51,7 @@ def maybe_yes(text: str) -> bool:
     """A yes word among words we do not know ("ha akr"), with nothing that could turn it round.
     It counts only if the AI says yes as well."""
     said = set(local.words(text))
-    return ("?" not in text and bool(said & local.AGREE_WORDS)
+    return ("?" not in text and not local.laughter(text) and bool(said & local.AGREE_WORDS)
             and not said & (NEGATIVE | CONDITION | {"par", "पर", "later", "kya", "क्या"})
             and not TAMIL_NEGATIVE.search(text))
 

@@ -41,7 +41,11 @@ def test_answers_first_then_asks_for_what_is_needed(reason, text, topic, words):
     opening, reply = chat(fake, text)
     words = words or WHY[reason]
     assert words in reply
-    assert NEEDED[reason] in reply[reply.index(words) + len(words):].lower()
+    after = reply[reply.index(words) + len(words):].lower()
+    if topic == "person":  # they asked for a person: we do not go on asking
+        assert NEEDED[reason] not in after and "?" not in reply
+    else:
+        assert NEEDED[reason] in after
     assert reply not in opening and fake.posts() == []
     assert column("unclear_count") == 0
 
@@ -106,7 +110,7 @@ def test_a_slow_or_failing_read_still_gets_a_reply_on_time(fault):
 
 def test_asking_for_a_person_twice_stops_the_questions():
     _, first, second = chat(fake_for(), "can I talk to a person?", "I want to talk to a human")
-    assert "flagged" in first and "slot" in first
+    assert "flagged" in first and "slot" not in first
     assert "?" not in second and "team" in second
     assert column("state") == "needs_ops" and column("ops_label") == "Asked for a person"
 

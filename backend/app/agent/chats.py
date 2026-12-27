@@ -21,7 +21,7 @@ from . import complaints, language, questions
 from .assist import assist
 from .dates import SLOTS, SUNDAY, open_days, open_slots
 from .doubt import maybe_yes
-from .local_reader import command_yes, without_choice
+from .local_reader import command_yes, short_yes, without_choice
 from .reader import Reader, Reading
 from .stop import is_opt_out
 from .templates import (TEXTS, Address, Missing, OutOfWordings, PartDay, SlotNot, Summary,
@@ -325,6 +325,8 @@ class Chats:
         reading, found = await understand(
             self.reader, text, now.date(), collecting=collecting,
             only_landmark_missing=collecting and missing_parts(chat) == ["landmark"])
+        if state == "confirming" and not complaint.kinds and short_yes(said):  # the whole reply
+            reading, found = Reading(yes=True), address.Found()
         own = reading  # what our code read in their words, before any AI
         # Waiting for a yes to a booking, address or online payment. A return needs a real yes.
         asking = (state == "confirming" and chat["draft_action"] != "rto" and not complaint.kinds
@@ -354,6 +356,12 @@ class Chats:
         if complaint.kinds:  # fixed words only, never what they wrote
             noted["complaint"] = list(complaint.kinds)
         await self._note(message_id, noted, helped.by)
+        # "Wants the order" that only the AI heard never drops a return: ask about it again.
+        if state == "confirming" and chat["draft_action"] == "rto" and reading.wants and not own.wants:
+            reading = replace(reading, wants=False)
+            if not (reading.understood or topics or complaint.kinds or reading.discount
+                    or reading.off_topic or reading.abusive):
+                return await self._question(chat)
         if complaint.kinds:
             return await self._complaint(chat, complaint, reading, found, topics, now, latest)
         # Two days named and neither picked, by us or by the AI.
@@ -404,7 +412,16 @@ class Chats:
                 rest = await self._hand_over(chat_id)
         else:
             rest = await self._still_needed(chat_id)
+        rest = await self._after_person(chat_id, topics, rest)
         return f"{answers} {rest}" if rest else answers
+
+    async def _after_person(self, chat_id, topics: list, rest: str | None) -> str | None:
+        """Someone who asked for a person is not then asked for a day or slot. A yes we are
+        waiting for still stands, and so does word of our team or of a write on its way."""
+        if "person" in topics and (await self._chat(chat_id))["state"] not in (
+                "confirming", "needs_ops", "writing"):
+            return None
+        return rest
 
     async def _to_offer(self, chat, reading: Reading, offer: tuple, said: str,
                         now: datetime) -> str | None:
@@ -508,6 +525,7 @@ class Chats:
                 rest = await self._question(chat)
         except OutOfWordings:
             rest = await self._hand_over(chat_id)
+        rest = await self._after_person(chat_id, topics, rest)
         return " ".join([*said, rest] if rest else said)
 
     @staticmethod

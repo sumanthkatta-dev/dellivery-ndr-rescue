@@ -105,10 +105,25 @@ WITH_THEM = set("""book lock final confirm do dijiye wahi yahi hai h bhai bhaiya
 sir madam बुक दो दीजिए है भाई புக்""".split())
 
 
+# A short yes, only when it is the whole reply to a yes we are waiting for. A return too.
+SHORT_YES = {"ha", "haa", "hn", "tk", "tk he", "tk hai", "thik h"}
+
+
+def short_yes(text: str) -> bool:
+    return "?" not in text and "👎" not in text and " ".join(words(text)) in SHORT_YES
+
+
+def laughter(text: str) -> bool:
+    """"ha ha" is not two yeses."""
+    said = words(text)
+    return len(said) > 1 and set(said) <= {"ha", "haha"}
+
+
 def command_yes(text: str) -> bool:
     """Every word is agreement, "do it" or harmless, and at least one of the first two."""
     said = words(text)
-    return ("?" not in text and "👎" not in text and any(w in AGREE_WORDS | DO_WORDS for w in said)
+    return ("?" not in text and "👎" not in text and not laughter(text)
+            and any(w in AGREE_WORDS | DO_WORDS for w in said)
             and all(w in AGREE_WORDS | DO_WORDS | WITH_THEM for w in said))
 
 
