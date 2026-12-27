@@ -106,11 +106,13 @@ sir madam बुक दो दीजिए है भाई புக்""".spli
 
 
 # A short yes, only when it is the whole reply to a yes we are waiting for. A return too.
-SHORT_YES = {"ha", "haa", "hn", "tk", "tk he", "tk hai", "thik h"}
+SHORT_YES = {"ha", "haa", "hn", "tk", "tk he", "tk hai", "thik h",
+             "yea", "yea thats fine", "yessir", "yes sir", "sounds right", "thats fine",
+             "works for me", "yes do that", "aama", "aama correct", "seri"}
 
 
 def short_yes(text: str) -> bool:
-    return "?" not in text and "👎" not in text and " ".join(words(text)) in SHORT_YES
+    return "?" not in text and "👎" not in text and " ".join(words(text)).replace("'", "") in SHORT_YES
 
 
 # "dont ask again", "mat pucho". "guard se mat pucho" is about someone else.
