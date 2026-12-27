@@ -31,7 +31,11 @@ function Reading({ fields, by }: { fields: Understood | null; by: string | null 
   );
 }
 
-export function ChatView({ detail, onChange }: { detail: ChatDetail; onChange: () => void }) {
+export function ChatView({ detail, onChange, onTyping }: {
+  detail: ChatDetail;
+  onChange: () => void;
+  onTyping: (typing: boolean) => void;
+}) {
   const { chat, messages, events, writes, ai_calls } = detail;
   // At wide widths the message pane scrolls; on narrow screens the whole chat body does. So we
   // watch a marker after the last message instead of either one's scroll position.
@@ -147,7 +151,7 @@ export function ChatView({ detail, onChange }: { detail: ChatDetail; onChange: (
           </section>
         </aside>
       </div>
-      <Actions detail={detail} onChange={onChange} />
+      <Actions detail={detail} onChange={onChange} onTyping={onTyping} />
     </div>
   );
 }

@@ -13,8 +13,9 @@ const FROM = { agent: "Automated assistant", human: "Support team" };
 type Sent = { chat: string; text: string; after: number; posted: ChatDetail | null | false };
 
 /** The customer's side of a test chat: only what a customer would see. */
-export function TestPhone({ detail, onCreated, onSent }: {
+export function TestPhone({ detail, teamTyping, onCreated, onSent }: {
   detail: ChatDetail | null;
+  teamTyping: boolean;  // someone is typing in the ops reply box of this chat
   onCreated: (id: string) => void;
   onSent: () => void;
 }) {
@@ -42,10 +43,13 @@ export function TestPhone({ detail, onCreated, onSent }: {
   const typing = !!mine && !readSince && !newer.some((m) => m.sender !== "customer")
     && test!.chat.owner !== "human" && test!.chat.state !== "needs_ops"
     && test!.chat.state !== "opted_out" && !test!.chat.opted_out;
+  // Only with a person's chat, so it can never show beside the agent's dots.
+  const team = teamTyping && test?.chat.owner === "human"
+    && test.chat.state !== "opted_out" && !test.chat.opted_out;
 
   useEffect(() => {
     if (atBottom.current && screen.current) screen.current.scrollTop = screen.current.scrollHeight;
-  }, [test?.messages.length, pending, typing]);
+  }, [test?.messages.length, pending, typing, team]);
 
   async function start(event: FormEvent) {
     event.preventDefault();
@@ -127,10 +131,14 @@ export function TestPhone({ detail, onCreated, onSent }: {
                 </Fragment>
               ))}
               {pending && <p className="sms out pending">{pending}</p>}
-              {typing && <p className="sms in typing" aria-hidden="true"><i /><i /><i /></p>}
+              {team && test.messages.at(-1)?.sender !== "human"
+                && <p className="sms-from">{FROM.human}</p>}
+              {(typing || team) && <p className="sms in typing" aria-hidden="true"><i /><i /><i /></p>}
             </div>
             {/* Always here: a status that appears with its text already in it may not be read. */}
-            <span className="sr-only" role="status">{typing ? "Assistant is typing" : ""}</span>
+            <span className="sr-only" role="status">
+              {typing ? "Assistant is typing" : team ? "Support team is typing" : ""}
+            </span>
             <form className="reply" onSubmit={send}>
               <input value={text} onChange={(e) => setText(e.target.value)} maxLength={500}
                 aria-label="Message as the customer" placeholder="Type as the customer" />

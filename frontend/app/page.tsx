@@ -12,6 +12,7 @@ export default function Console() {
   const [selected, setSelected] = useState<string | null>(null);
   const [phone, setPhone] = useState(false);
   const [tick, setTick] = useState(0);
+  const [teamTyping, setTeamTyping] = useState(false);
   const refresh = () => setTick((n) => n + 1);
   const list = usePoll<List>("/api/ops/chats", tick);
   const open = usePoll<ChatDetail>(selected && `/api/ops/chats/${selected}`, tick);
@@ -66,12 +67,13 @@ export default function Console() {
         <div className="detail">
           {selected && <button type="button" className="back" onClick={() => choose(null)}>← All chats</button>}
           {!selected ? <p className="empty">Choose a chat to read it.</p>
-            : open.data ? <ChatView key={open.data.chat.id} detail={open.data} onChange={refresh} />
+            : open.data ? <ChatView key={open.data.chat.id} detail={open.data} onChange={refresh}
+              onTyping={setTeamTyping} />
               : open.error ? <p className="empty error">{open.error}</p>
                 : <p className="empty">Loading the chat…</p>}
         </div>
         {phone && (
-          <TestPhone detail={open.data} onSent={refresh}
+          <TestPhone detail={open.data} onSent={refresh} teamTyping={teamTyping}
             onCreated={(id) => { choose(id); refresh(); }} />
         )}
       </main>
