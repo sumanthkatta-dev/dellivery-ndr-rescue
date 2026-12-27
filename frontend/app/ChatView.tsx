@@ -56,9 +56,11 @@ export function ChatView({ detail, onChange }: { detail: ChatDetail; onChange: (
           {chat.ops_label && <Badge tone="warn">{chat.ops_label}</Badge>}
           {chat.is_test && <Badge tone="quiet">Test chat</Badge>}
           {chat.is_pilot && <Badge tone="quiet">Pilot</Badge>}
-          <Badge tone={chat.owner === "human" ? "warn" : "quiet"}>
-            {chat.owner === "human" ? `With ${chat.taken_over_by}` : "With the agent"}
-          </Badge>
+          {(chat.owner === "human" || chat.state !== "opted_out") && (
+            <Badge tone={chat.owner === "human" ? "warn" : "quiet"}>
+              {chat.owner === "human" ? `With ${chat.taken_over_by}` : "With the agent"}
+            </Badge>
+          )}
         </span>
         <p className="muted">
           {REASONS[chat.reason_code] ?? words(chat.reason_code)} · {chat.city ?? "City unknown"} ·{" "}

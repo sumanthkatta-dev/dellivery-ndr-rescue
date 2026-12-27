@@ -658,13 +658,22 @@ class Chats:
             return await self._say(chat_id, "amount_unknown")
         return await self._say(chat_id, template, amount=shipment.cod_amount)
 
-    async def _say_open_days(self, chat_id) -> str:
+    async def _say_open_days(self, chat_id, not_day: date | None = None) -> str:
         chat = await self._chat(chat_id)
-        refused = chat["refused_slots"]
+        refused, days = chat["refused_slots"], self._open_days(chat)
+        days = [d for d in days if (d.day if isinstance(d, PartDay) else d) != not_day] or days
         if not refused:
-            return await self._say(chat_id, "open_days", days=self._open_days(chat))
+            return await self._say(chat_id, "open_days", days=days)
         left = self._slots_left(None, self.now(), refused)
-        return await self._say(chat_id, "open_days_from", days=self._open_days(chat), slots=left)
+        return await self._say(chat_id, "open_days_from", days=days, slots=left)
+
+    async def _days_after_reason(self, chat_id, not_day: date | None) -> str:
+        """The open days, after why a day cannot be booked. A statement may repeat for ever, so
+        once its wordings are used we ask instead: a question ends with our team."""
+        said = await self._say_open_days(chat_id, not_day)
+        if any(said.lower() in sent.lower() for sent in await self._said_before(chat_id)):
+            return await self._ask_both(chat_id)
+        return said
 
     def _open_days(self, chat) -> list:
         now = self.now()
@@ -975,8 +984,12 @@ class Chats:
                 return await self._say(chat_id, "sunday_slot" if slot else "sunday",
                                        slot=slot, days=days_to_offer())
             reason = await self._why_not(chat_id, reading, day, slot, now)
-            said = await self._say(chat_id, "bad_day", days=days_to_offer())
-            return f"{reason} {said}" if reason else said
+            if not reason:
+                return await self._say(chat_id, "bad_day", days=days_to_offer())
+            # The reason has said "not possible": what follows only offers what is open.
+            said = (await self._say(chat_id, "ask_day", slot=slot, days=days_to_offer()) if slot
+                    else await self._days_after_reason(chat_id, draft["draft_not_date"]))
+            return f"{reason} {said}"
         if day and slot and slot not in open_slots(day, now):
             if not slots_on(day):
                 await save("collecting_details", None, None)
@@ -1319,13 +1332,16 @@ class Chats:
         payload = json.loads(write["payload"])
         return date.fromisoformat(payload["date"]), payload["slot"]
 
-    async def _say(self, chat_id, template: str, **values) -> str:
+    async def _said_before(self, chat_id) -> set[str]:
         rows = await self.pool.fetch(
             "SELECT text FROM messages WHERE conversation_id = $1 AND sender = 'agent' "
             "AND created_at >= COALESCE((SELECT max(created_at) FROM timeline_events "  # a restart
             "WHERE conversation_id = $1 AND event = 'conversation_opened'), '-infinity')", chat_id)
+        return {row["text"] for row in rows}
+
+    async def _say(self, chat_id, template: str, **values) -> str:
         spoken = (await self._chat(chat_id))["language"] or "en"
-        said, english = render_pair(template, {row["text"] for row in rows}, spoken, **values)
+        said, english = render_pair(template, await self._said_before(chat_id), spoken, **values)
         if said != english:
             self._english[chat_id][said] = english
         return said
